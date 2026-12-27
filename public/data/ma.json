@@ -1,0 +1,111 @@
+[
+  {
+    "id": "ma-food-001",
+    "slug": "boston-burmese-kitchen-malden-ma",
+    "name_en": "Greater Boston Burmese Tea & Noodle Shop (Sample)",
+    "name_mm": "ဘော့စတွန် မြန်မာလက်ဖက်ရည်နှင့် ခေါက်ဆွဲဆိုင် (နမူနာ)",
+    "category": "food",
+    "state": "MA",
+    "city": "Boston",
+    "zip": "02124",
+    "address": "1420 Dorchester Ave, Boston, MA 02122",
+    "lat": 42.3019,
+    "lng": -71.0597,
+    "phone": null,
+    "website": null,
+    "facebook": "https://facebook.com",
+    "instagram": null,
+    "telegram": null,
+    "languages": [
+      "Burmese",
+      "English"
+    ],
+    "hours": "Tue–Sun 11:00 AM – 9:00 PM",
+    "tags": [
+      "boston",
+      "mohinga",
+      "tea leaf salad"
+    ],
+    "verified": false,
+    "source_url": null,
+    "base_points": 41,
+    "review_count": 8,
+    "avg_rating": 4.7,
+    "is_sample": true,
+    "updated_at": "2026-12-10T12:00:00Z"
+  },
+  {
+    "id": "ma-faith-001",
+    "slug": "new-england-myanmar-monastery-ma",
+    "name_en": "New England Myanmar Buddhist Monastery (Sample)",
+    "name_mm": "နယူးအင်္ဂလန် မြန်မာဗုဒ္ဓဘာသာ ဘုန်းကြီးကျောင်း (နမူနာ)",
+    "category": "monastery-faith",
+    "state": "MA",
+    "city": "Lowell",
+    "zip": "01851",
+    "address": "412 Middlesex St, Lowell, MA 01851",
+    "lat": 42.6368,
+    "lng": -71.3212,
+    "phone": null,
+    "website": null,
+    "facebook": "https://facebook.com",
+    "instagram": null,
+    "telegram": null,
+    "languages": [
+      "Burmese",
+      "Pali",
+      "English"
+    ],
+    "hours": "Daily 6:00 AM – 8:00 PM",
+    "tags": [
+      "lowell",
+      "boston",
+      "monastery",
+      "dhamma"
+    ],
+    "verified": false,
+    "source_url": null,
+    "base_points": 47,
+    "review_count": 11,
+    "avg_rating": 4.9,
+    "is_sample": true,
+    "updated_at": "2026-12-10T12:00:00Z"
+  },
+  {
+    "id": "ma-community-001",
+    "slug": "massachusetts-burmese-community-center",
+    "name_en": "Massachusetts Burmese Community Alliance (Sample)",
+    "name_mm": "မက်ဆာချူးဆက် မြန်မာ့အသင်းအဖွဲ့ (နမူနာ)",
+    "category": "community-ngo",
+    "state": "MA",
+    "city": "Worcester",
+    "zip": "01609",
+    "address": "485 Chandler St, Worcester, MA 01602",
+    "lat": 42.2669,
+    "lng": -71.8256,
+    "phone": null,
+    "website": null,
+    "facebook": "https://facebook.com",
+    "instagram": null,
+    "telegram": null,
+    "languages": [
+      "Burmese",
+      "Karen",
+      "English"
+    ],
+    "hours": "Mon–Fri 9:30 AM – 5:00 PM",
+    "tags": [
+      "worcester",
+      "boston",
+      "ngo",
+      "community"
+    ],
+    "verified": false,
+    "source_url": null,
+    "base_points": 42,
+    "review_count": 7,
+    "avg_rating": 4.8,
+    "is_sample": true,
+    "updated_at": "2026-12-10T12:00:00Z"
+  }
+]

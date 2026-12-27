@@ -1,0 +1,8 @@
+{
+  "name": "HostHub — US Burmese Services Search Engine",
+  "description": "Search-first directory for Burmese-owned and Burmese-speaking businesses, legal, healthcare, faith, and community services across the United States.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

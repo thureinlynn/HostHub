@@ -1,0 +1,113 @@
+[
+  {
+    "id": "mi-grocery-001",
+    "slug": "battle-creek-chin-myanmar-market-mi",
+    "name_en": "Battle Creek Chin & Myanmar Market (Sample)",
+    "name_mm": "ဘက်တယ်ခရိ ချင်းနှင့်မြန်မာ ကုန်စုံဆိုင် (နမူနာ)",
+    "category": "grocery",
+    "state": "MI",
+    "city": "Battle Creek",
+    "zip": "49015",
+    "address": "540 Columbia Ave W, Battle Creek, MI 49015",
+    "lat": 42.2995,
+    "lng": -85.1972,
+    "phone": null,
+    "website": null,
+    "facebook": "https://facebook.com",
+    "instagram": null,
+    "telegram": null,
+    "languages": [
+      "Chin",
+      "Burmese",
+      "Karen",
+      "English"
+    ],
+    "hours": "Daily 9:00 AM – 8:00 PM",
+    "tags": [
+      "battle creek",
+      "chin market",
+      "groceries"
+    ],
+    "verified": false,
+    "source_url": null,
+    "base_points": 42,
+    "review_count": 9,
+    "avg_rating": 4.7,
+    "is_sample": true,
+    "updated_at": "2026-12-10T12:00:00Z"
+  },
+  {
+    "id": "mi-faith-001",
+    "slug": "battle-creek-chin-baptist-church-mi",
+    "name_en": "Michigan Chin & Burmese Fellowship Church (Sample)",
+    "name_mm": "မီရှီဂန် ချင်းနှင့်မြန်မာ ခရစ်ယာန်အသင်းတော် (နမူနာ)",
+    "category": "monastery-faith",
+    "state": "MI",
+    "city": "Battle Creek",
+    "zip": "49015",
+    "address": "710 Capital Ave SW, Battle Creek, MI 49015",
+    "lat": 42.3041,
+    "lng": -85.1914,
+    "phone": null,
+    "website": null,
+    "facebook": "https://facebook.com",
+    "instagram": null,
+    "telegram": null,
+    "languages": [
+      "Chin",
+      "Burmese",
+      "English"
+    ],
+    "hours": "Sun 10:00 AM – 1:00 PM",
+    "tags": [
+      "battle creek",
+      "chin church",
+      "fellowship"
+    ],
+    "verified": false,
+    "source_url": null,
+    "base_points": 46,
+    "review_count": 11,
+    "avg_rating": 4.9,
+    "is_sample": true,
+    "updated_at": "2026-12-10T12:00:00Z"
+  },
+  {
+    "id": "mi-community-001",
+    "slug": "west-michigan-burmese-community-center",
+    "name_en": "West Michigan Burmese & Chin Community Center (Sample)",
+    "name_mm": "မီရှီဂန် မြန်မာ့လူမှုကူညီရေးစင်တာ (နမူနာ)",
+    "category": "community-ngo",
+    "state": "MI",
+    "city": "Grand Rapids",
+    "zip": "49507",
+    "address": "1340 Division Ave S, Grand Rapids, MI 49507",
+    "lat": 42.9395,
+    "lng": -85.6675,
+    "phone": null,
+    "website": null,
+    "facebook": "https://facebook.com",
+    "instagram": null,
+    "telegram": null,
+    "languages": [
+      "Chin",
+      "Burmese",
+      "Karen",
+      "English"
+    ],
+    "hours": "Mon–Fri 9:00 AM – 5:00 PM",
+    "tags": [
+      "grand rapids",
+      "battle creek",
+      "ngo",
+      "resettlement"
+    ],
+    "verified": false,
+    "source_url": null,
+    "base_points": 44,
+    "review_count": 8,
+    "avg_rating": 4.8,
+    "is_sample": true,
+    "updated_at": "2026-12-10T12:00:00Z"
+  }
+]

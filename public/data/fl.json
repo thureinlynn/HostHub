@@ -1,0 +1,109 @@
+[
+  {
+    "id": "fl-food-001",
+    "slug": "jacksonville-burmese-kitchen-fl",
+    "name_en": "Jacksonville Mandalay Noodle Cafe (Sample)",
+    "name_mm": "ဂျက်ဆန်ဗေးလ် မန္တလေး မြန်မာခေါက်ဆွဲဆိုင် (နမူနာ)",
+    "category": "food",
+    "state": "FL",
+    "city": "Jacksonville",
+    "zip": "32211",
+    "address": "6140 Arlington Expy, Jacksonville, FL 32211",
+    "lat": 30.3245,
+    "lng": -81.5941,
+    "phone": null,
+    "website": null,
+    "facebook": "https://facebook.com",
+    "instagram": null,
+    "telegram": null,
+    "languages": [
+      "Burmese",
+      "English"
+    ],
+    "hours": "Tue–Sun 11:00 AM – 8:30 PM",
+    "tags": [
+      "jacksonville",
+      "mohinga",
+      "shan noodles"
+    ],
+    "verified": false,
+    "source_url": null,
+    "base_points": 39,
+    "review_count": 7,
+    "avg_rating": 4.7,
+    "is_sample": true,
+    "updated_at": "2026-12-10T12:00:00Z"
+  },
+  {
+    "id": "fl-grocery-001",
+    "slug": "tampa-bay-myanmar-market-fl",
+    "name_en": "Tampa Bay Myanmar & Asian Grocery (Sample)",
+    "name_mm": "တမ်ပါဘေး မြန်မာကုန်စုံဆိုင် (နမူနာ)",
+    "category": "grocery",
+    "state": "FL",
+    "city": "Tampa",
+    "zip": "33612",
+    "address": "1140 E Fowler Ave, Tampa, FL 33612",
+    "lat": 28.0545,
+    "lng": -82.4472,
+    "phone": null,
+    "website": null,
+    "facebook": "https://facebook.com",
+    "instagram": null,
+    "telegram": null,
+    "languages": [
+      "Burmese",
+      "Karen",
+      "English"
+    ],
+    "hours": "Daily 9:30 AM – 8:00 PM",
+    "tags": [
+      "tampa",
+      "groceries",
+      "burmese tea"
+    ],
+    "verified": false,
+    "source_url": null,
+    "base_points": 36,
+    "review_count": 6,
+    "avg_rating": 4.6,
+    "is_sample": true,
+    "updated_at": "2026-12-10T12:00:00Z"
+  },
+  {
+    "id": "fl-community-001",
+    "slug": "florida-burmese-community-network-fl",
+    "name_en": "Florida Burmese Community Support Center (Sample)",
+    "name_mm": "ဖလော်ရီဒါ မြန်မာ့လူမှုကူညီရေးစင်တာ (နမူနာ)",
+    "category": "community-ngo",
+    "state": "FL",
+    "city": "Jacksonville",
+    "zip": "32207",
+    "address": "3945 Hendricks Ave, Jacksonville, FL 32207",
+    "lat": 30.2898,
+    "lng": -81.6524,
+    "phone": null,
+    "website": null,
+    "facebook": "https://facebook.com",
+    "instagram": null,
+    "telegram": null,
+    "languages": [
+      "Burmese",
+      "Karen",
+      "English"
+    ],
+    "hours": "Mon–Fri 9:30 AM – 5:00 PM",
+    "tags": [
+      "jacksonville",
+      "ngo",
+      "community"
+    ],
+    "verified": false,
+    "source_url": null,
+    "base_points": 41,
+    "review_count": 8,
+    "avg_rating": 4.8,
+    "is_sample": true,
+    "updated_at": "2026-12-10T12:00:00Z"
+  }
+]
