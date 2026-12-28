@@ -1,6 +1,12 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from 'firebase/firestore';
 import bundledConfig from '../../firebase-applet-config.json';
 import { resolveFirebaseConfig, type FirebaseEnvVars } from './config';
 
@@ -13,10 +19,15 @@ const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 export function getConfiguredFirestore(targetApp: FirebaseApp): Firestore {
   const dbId = firebaseConfig.firestoreDatabaseId?.trim();
-  if (dbId && dbId !== '(default)') {
-    return getFirestore(targetApp, dbId);
+  const hasNamedDb = Boolean(dbId && dbId !== '(default)');
+  try {
+    return hasNamedDb
+      ? initializeFirestore(targetApp, { experimentalAutoDetectLongPolling: true }, dbId)
+      : initializeFirestore(targetApp, { experimentalAutoDetectLongPolling: true });
+  } catch {
+    // Firestore was already initialized on this app instance (e.g. hot reload)
+    return hasNamedDb ? getFirestore(targetApp, dbId) : getFirestore(targetApp);
   }
-  return getFirestore(targetApp);
 }
 
 // Passes explicit Enterprise firestoreDatabaseId when configured, or uses (default) for custom Firebase projects
@@ -78,11 +89,20 @@ export function handleFirestoreError(
 }
 
 export async function testFirestoreConnection(): Promise<void> {
+  if (!firebaseConfig.apiKey || !firebaseConfig.projectId || !firebaseConfig.appId) {
+    console.error('Firebase configuration is missing required fields (apiKey, projectId, appId).');
+    return;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn(
+        `Firestore is temporarily offline or unreachable for project "${firebaseConfig.projectId}" (database: "${firebaseConfig.firestoreDatabaseId}").`,
+      );
     }
   }
 }

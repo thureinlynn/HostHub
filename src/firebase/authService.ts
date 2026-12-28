@@ -81,6 +81,12 @@ export function formatFirebaseAuthError(error: unknown): string {
       return 'Network error. Please check your internet connection and try again.';
     default: {
       if (error instanceof Error && error.message) {
+        if (
+          error.message.includes('Missing or insufficient permissions') ||
+          error.message.includes('permission-denied')
+        ) {
+          return `Signed in with Google, but Firestore denied access on project "${firebaseConfig.projectId}" (database: "${firebaseConfig.firestoreDatabaseId}"). Publish the latest firestore.rules in Firebase Console → Firestore Database → Rules.`;
+        }
         return error.message.replace(/^Firebase:\s*/i, '');
       }
       return 'Authentication failed. Please try again.';
@@ -117,13 +123,20 @@ function mapDocToUserAccount(
   };
 }
 
-export async function ensureUserProfile(firebaseUser: FirebaseUser): Promise<{
-  user: UserAccount;
-  favoriteCategories?: string[];
-}> {
-  const path = `users/${firebaseUser.uid}`;
-  const userRef = doc(db, 'users', firebaseUser.uid);
+function isPermissionDeniedError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    code === 'permission-denied' ||
+    msg.includes('Missing or insufficient permissions') ||
+    msg.includes('permission-denied')
+  );
+}
 
+function buildFallbackUserAccount(firebaseUser: FirebaseUser): UserAccount {
   const isGoogle = firebaseUser.providerData.some((p) => p.providerId === 'google.com');
   const provider: 'google' | 'email' = isGoogle ? 'google' : 'email';
   const email = (firebaseUser.email || '').trim().toLowerCase();
@@ -142,6 +155,31 @@ export async function ensureUserProfile(firebaseUser: FirebaseUser): Promise<{
   const isBootstrapped =
     firebaseUser.emailVerified && email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
 
+  return {
+    uid: firebaseUser.uid,
+    email: email || `${firebaseUser.uid}@hosthub.app`,
+    displayName,
+    provider,
+    photoURL,
+    role: isBootstrapped ? 'admin' : 'user',
+    isMasterAdmin: isBootstrapped,
+    emailVerified: firebaseUser.emailVerified,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export async function ensureUserProfile(firebaseUser: FirebaseUser): Promise<{
+  user: UserAccount;
+  favoriteCategories?: string[];
+  warning?: string;
+}> {
+  const path = `users/${firebaseUser.uid}`;
+  const userRef = doc(db, 'users', firebaseUser.uid);
+
+  const fallbackUser = buildFallbackUserAccount(firebaseUser);
+  const { provider, displayName, photoURL, isMasterAdmin: isBootstrapped } = fallbackUser;
+
+  let currentOp: OperationType = OperationType.GET;
   try {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
@@ -160,6 +198,7 @@ export async function ensureUserProfile(firebaseUser: FirebaseUser): Promise<{
           : data.role === 'admin' || data.role === 'moderator'
             ? data.role
             : 'user';
+        currentOp = OperationType.UPDATE;
         await updateDoc(userRef, {
           displayName,
           photoURL,
@@ -188,7 +227,7 @@ export async function ensureUserProfile(firebaseUser: FirebaseUser): Promise<{
 
     const newProfilePayload = {
       uid: firebaseUser.uid,
-      email: email || `${firebaseUser.uid}@hosthub.app`,
+      email: fallbackUser.email,
       displayName,
       provider,
       photoURL,
@@ -198,23 +237,22 @@ export async function ensureUserProfile(firebaseUser: FirebaseUser): Promise<{
       updatedAt: serverTimestamp(),
     };
 
+    currentOp = OperationType.CREATE;
     await setDoc(userRef, newProfilePayload);
 
-    return {
-      user: {
-        uid: firebaseUser.uid,
-        email: newProfilePayload.email,
-        displayName,
-        provider,
-        photoURL,
-        role: isBootstrapped ? 'admin' : 'user',
-        isMasterAdmin: isBootstrapped,
-        emailVerified: firebaseUser.emailVerified,
-        createdAt: new Date().toISOString(),
-      },
-    };
+    return { user: fallbackUser };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    if (isPermissionDeniedError(error)) {
+      console.error(
+        `Firestore profile ${currentOp} denied for ${path} on project "${firebaseConfig.projectId}" (database: "${firebaseConfig.firestoreDatabaseId}"). Returning verified Auth session.`,
+        error,
+      );
+      return {
+        user: fallbackUser,
+        warning: `Firestore denied ${currentOp} on "${path}" (project: ${firebaseConfig.projectId}, db: ${firebaseConfig.firestoreDatabaseId}). Publish firestore.rules in Firebase Console.`,
+      };
+    }
+    handleFirestoreError(error, currentOp, path);
   }
 }
 
