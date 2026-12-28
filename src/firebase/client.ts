@@ -1,12 +1,26 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
+import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import bundledConfig from '../../firebase-applet-config.json';
+import { resolveFirebaseConfig, type FirebaseEnvVars } from './config';
+
+export const firebaseConfig = resolveFirebaseConfig(
+  import.meta.env as unknown as FirebaseEnvVars,
+  bundledConfig,
+);
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-// CRITICAL: Always pass the explicit Enterprise firestoreDatabaseId
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export function getConfiguredFirestore(targetApp: FirebaseApp): Firestore {
+  const dbId = firebaseConfig.firestoreDatabaseId?.trim();
+  if (dbId && dbId !== '(default)') {
+    return getFirestore(targetApp, dbId);
+  }
+  return getFirestore(targetApp);
+}
+
+// Passes explicit Enterprise firestoreDatabaseId when configured, or uses (default) for custom Firebase projects
+export const db = getConfiguredFirestore(app);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -72,5 +86,3 @@ export async function testFirestoreConnection(): Promise<void> {
     }
   }
 }
-
-export { firebaseConfig };

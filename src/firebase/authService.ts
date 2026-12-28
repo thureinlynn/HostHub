@@ -15,7 +15,6 @@ import {
   doc,
   getDoc,
   getDocs,
-  getFirestore,
   limit,
   query,
   serverTimestamp,
@@ -29,6 +28,7 @@ import {
   auth,
   db,
   firebaseConfig,
+  getConfiguredFirestore,
   googleProvider,
   handleFirestoreError,
   OperationType,
@@ -350,7 +350,7 @@ export async function createStaffAccountInFirebase(input: {
   const secondaryApp = initializeApp(firebaseConfig, secondaryName);
   try {
     const secondaryAuth = getAuth(secondaryApp);
-    const secondaryDb = getFirestore(secondaryApp, firebaseConfig.firestoreDatabaseId);
+    const secondaryDb = getConfiguredFirestore(secondaryApp);
     const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
     const photoURL = buildDiceBearHumanAvatar(email);
     await updateProfile(cred.user, { displayName: displayName.slice(0, 80), photoURL });
