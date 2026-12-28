@@ -1,8 +1,11 @@
-import { Bookmark, Globe, Search, Settings, UserCircle } from 'lucide-react';
+import { Bookmark, Globe, Search, Settings, UserCircle, Users } from 'lucide-react';
 import { UI_COPY, type LanguageCode } from '../data/i18n';
 import type { AppRoute } from '../routing/hashRouter';
 import type { UserAccount } from '../types/auth';
 import type { UserPointsSummary } from '../types/community';
+import type { AppNotification } from '../types/groups';
+import { NotificationsMenu } from './NotificationsMenu';
+import { PWAInstallButton } from './PWAInstallButton';
 import { UserAvatar } from './UserAvatar';
 
 interface HeaderProps {
@@ -11,6 +14,9 @@ interface HeaderProps {
   pointsSummary: UserPointsSummary;
   currentUser: UserAccount | null;
   language: LanguageCode;
+  notifications: AppNotification[];
+  onMarkNotificationRead: (id: string) => void;
+  onMarkAllNotificationsRead: () => void;
   onNavigate: (hash: string) => void;
   onOpenAuthModal: () => void;
 }
@@ -21,6 +27,9 @@ export function Header({
   pointsSummary,
   currentUser,
   language,
+  notifications,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
   onNavigate,
   onOpenAuthModal,
 }: HeaderProps) {
@@ -30,7 +39,7 @@ export function Header({
   return (
     <>
       <header className="sticky top-0 z-40 bg-white/90 dark:bg-[#0D1613]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4 md:gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3 md:gap-8">
           {/* Zone 1: Top-Left Logo Symbol Only */}
           <a
             href="#/"
@@ -49,7 +58,7 @@ export function Header({
             />
           </a>
 
-          {/* Zone 2: Single-line Desktop Nav Links (4 Tabs: Search, Regions, Saved, Settings) */}
+          {/* Zone 2: Single-line Desktop Nav Links (4 Tabs: Search, Regions, Groups, Settings) */}
           <nav
             aria-label="Primary Navigation"
             className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300"
@@ -83,18 +92,19 @@ export function Header({
               {t.navStates}
             </a>
             <a
-              href="#/saved"
+              href="#/groups"
+              data-testid="nav-groups-link"
               onClick={(e) => {
                 e.preventDefault();
-                onNavigate('#/saved');
+                onNavigate('#/groups');
               }}
-              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors tabular-nums ${
-                route.view === 'saved'
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
+                route.view === 'groups'
                   ? 'text-slate-900 dark:text-white border-[#048A4B]'
                   : 'border-transparent hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              {t.navSaved} ({savedCount})
+              {t.navGroups}
             </a>
             <a
               href="#/settings"
@@ -112,8 +122,44 @@ export function Header({
             </a>
           </nav>
 
-          {/* Zone 3: Top-Right User Profile Pic Icon */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: PWA Install + Saved Icon + Notification Bell + Profile Pic */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton language={language} variant="header" />
+
+            <a
+              href="#/saved"
+              data-testid="header-saved-btn"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('#/saved');
+              }}
+              aria-label={`${t.navSaved} (${savedCount})`}
+              title={`${t.navSaved} (${savedCount})`}
+              className={`relative h-9 w-9 inline-flex items-center justify-center rounded-full border btn-snappy shrink-0 transition-colors ${
+                route.view === 'saved'
+                  ? 'bg-[#048A4B]/12 border-[#048A4B] text-[#048A4B] dark:text-emerald-400'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-[#048A4B] hover:text-[#048A4B] dark:hover:text-emerald-400'
+              }`}
+            >
+              <Bookmark className="h-[18px] w-[18px]" aria-hidden="true" />
+              {savedCount > 0 && (
+                <span
+                  data-testid="header-saved-badge"
+                  className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#048A4B] text-white text-[10px] font-bold flex items-center justify-center leading-none tabular-nums shadow-xs"
+                >
+                  {savedCount > 99 ? '99+' : savedCount}
+                </span>
+              )}
+            </a>
+
+            <NotificationsMenu
+              notifications={notifications}
+              language={language}
+              onMarkRead={onMarkNotificationRead}
+              onMarkAllRead={onMarkAllNotificationsRead}
+              onNavigate={onNavigate}
+            />
+
             <button
               type="button"
               onClick={onOpenAuthModal}
@@ -126,8 +172,8 @@ export function Header({
               }
               className={`h-9 inline-flex items-center gap-2 rounded-full border btn-snappy whitespace-nowrap shrink-0 cursor-pointer ${
                 currentUser
-                  ? 'pl-1 pr-2.5 bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white hover:border-[#048A4B]'
-                  : 'px-2.5 bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#048A4B]'
+                  ? 'pl-1 pr-1 sm:pr-2.5 bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white hover:border-[#048A4B]'
+                  : 'px-2 sm:px-2.5 bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#048A4B]'
               }`}
             >
               {currentUser ? (
@@ -137,7 +183,7 @@ export function Header({
                     photoURL={currentUser.photoURL}
                     sizeClass="h-7 w-7"
                   />
-                  <span className="hidden sm:inline max-w-[110px] truncate text-xs font-semibold">
+                  <span className="hidden sm:inline max-w-[100px] truncate text-xs font-semibold">
                     {currentUser.displayName}
                   </span>
                 </>
@@ -152,7 +198,7 @@ export function Header({
         </div>
       </header>
 
-      {/* Lightweight Mobile Bottom Navigation Dock (4 Tabs: Search, Regions, Saved, Settings) */}
+      {/* Lightweight Mobile Bottom Navigation Dock (4 Tabs: Search, Regions, Groups, Settings) */}
       <nav
         aria-label="Mobile Navigation"
         data-testid="mobile-bottom-nav"
@@ -192,26 +238,20 @@ export function Header({
           </a>
 
           <a
-            href="#/saved"
+            href="#/groups"
+            data-testid="mobile-nav-groups-link"
             onClick={(e) => {
               e.preventDefault();
-              onNavigate('#/saved');
+              onNavigate('#/groups');
             }}
-            className={`min-h-[46px] relative flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold btn-snappy whitespace-nowrap tabular-nums ${
-              route.view === 'saved'
+            className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold btn-snappy whitespace-nowrap ${
+              route.view === 'groups'
                 ? 'bg-[#048A4B]/12 text-[#048A4B] dark:text-emerald-400'
                 : 'text-slate-600 dark:text-slate-300'
             }`}
           >
-            <div className="relative">
-              <Bookmark className="h-4 w-4" aria-hidden="true" />
-              {savedCount > 0 && (
-                <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-bold flex items-center justify-center leading-none">
-                  {savedCount}
-                </span>
-              )}
-            </div>
-            <span>{t.navSaved}</span>
+            <Users className="h-4 w-4" aria-hidden="true" />
+            <span>{t.navGroups}</span>
           </a>
 
           <a

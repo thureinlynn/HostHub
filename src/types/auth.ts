@@ -9,6 +9,7 @@ export interface UserAccount {
   photoURL: string;
   role: UserRole;
   isMasterAdmin?: boolean;
+  emailVerified?: boolean;
   createdAt: string;
 }
 

@@ -1,0 +1,188 @@
+import { useEffect, useRef, useState } from 'react';
+import { Bell, Bookmark, CheckCheck, MessageCircle, MessageSquarePlus, Sparkles } from 'lucide-react';
+import type { LanguageCode } from '../data/i18n';
+import type { AppNotification } from '../types/groups';
+import { formatPostDateTime, formatRelativeTime } from '../utils/groupsForum';
+
+interface NotificationsMenuProps {
+  notifications: AppNotification[];
+  language: LanguageCode;
+  onMarkRead: (id: string) => void;
+  onMarkAllRead: () => void;
+  onNavigate: (hash: string) => void;
+}
+
+export function NotificationsMenu({
+  notifications,
+  language,
+  onMarkRead,
+  onMarkAllRead,
+  onNavigate,
+}: NotificationsMenuProps) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const isMm = language === 'mm';
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [open]);
+
+  const handleSelect = (notif: AppNotification) => {
+    onMarkRead(notif.id);
+    setOpen(false);
+    if (notif.groupId) {
+      onNavigate(`#/groups/${encodeURIComponent(notif.groupId)}`);
+    } else if (notif.type === 'system') {
+      onNavigate('#/saved');
+    }
+  };
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        data-testid="header-notifications-btn"
+        aria-label={
+          isMm
+            ? `အသိပေးချက်များ (${unreadCount} ခု မဖတ်ရသေး)`
+            : `Notifications (${unreadCount} unread)`
+        }
+        aria-expanded={open}
+        title={isMm ? 'အသိပေးချက်များ' : 'Notifications'}
+        className="relative h-9 w-9 inline-flex items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-[#048A4B] hover:text-[#048A4B] dark:hover:text-emerald-400 btn-snappy cursor-pointer shrink-0"
+      >
+        <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
+        {unreadCount > 0 && (
+          <span
+            data-testid="header-notifications-badge"
+            className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-bold flex items-center justify-center leading-none tabular-nums shadow-xs"
+          >
+            {unreadCount > 9 ? '9+' : unreadCount}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label={isMm ? 'အသိပေးချက်များ' : 'Notifications'}
+          data-testid="notifications-dropdown"
+          className="absolute right-0 mt-2 w-[320px] sm:w-[360px] max-w-[calc(100vw-24px)] rounded-2xl bg-white dark:bg-[#121C18] border border-slate-200/90 dark:border-white/10 shadow-2xl overflow-hidden z-50"
+        >
+          <div className="px-4 py-3 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                {isMm ? 'အသိပေးချက်များ' : 'Notifications'}
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {unreadCount > 0
+                  ? isMm
+                    ? `မဖတ်ရသေးသော အသိပေးချက် ${unreadCount} ခု`
+                    : `${unreadCount} unread`
+                  : isMm
+                    ? 'အားလုံး ဖတ်ပြီးပါပြီ'
+                    : 'All caught up'}
+              </p>
+            </div>
+            {unreadCount > 0 && (
+              <button
+                type="button"
+                onClick={onMarkAllRead}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-[#048A4B] dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
+              >
+                <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{isMm ? 'အားလုံးဖတ်ပြီး' : 'Mark all read'}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="max-h-[380px] overflow-y-auto divide-y divide-slate-100 dark:divide-white/5">
+            {notifications.length === 0 ? (
+              <div className="px-4 py-10 text-center">
+                <Bell className="h-7 w-7 mx-auto text-slate-300 dark:text-slate-600" aria-hidden="true" />
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                  {isMm ? 'အသိပေးချက် အသစ် မရှိသေးပါ။' : 'No notifications yet.'}
+                </p>
+              </div>
+            ) : (
+              notifications.map((notif) => {
+                const Icon =
+                  notif.type === 'reply' || notif.type === 'comment'
+                    ? MessageCircle
+                    : notif.type === 'post'
+                      ? MessageSquarePlus
+                      : notif.type === 'system'
+                        ? Bookmark
+                        : Sparkles;
+                return (
+                  <button
+                    key={notif.id}
+                    type="button"
+                    onClick={() => handleSelect(notif)}
+                    className={`w-full text-left px-4 py-3 flex items-start gap-3 transition-colors cursor-pointer ${
+                      notif.read
+                        ? 'hover:bg-slate-50 dark:hover:bg-white/5'
+                        : 'bg-emerald-50/55 dark:bg-emerald-950/25 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+                    }`}
+                  >
+                    <div
+                      className={`mt-0.5 h-8 w-8 rounded-full flex items-center justify-center shrink-0 ${
+                        notif.read
+                          ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                          : 'bg-[#048A4B]/12 text-[#048A4B] dark:text-emerald-400'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <p
+                          className={`text-xs leading-snug ${
+                            notif.read
+                              ? 'font-medium text-slate-700 dark:text-slate-200'
+                              : 'font-bold text-slate-900 dark:text-white'
+                          }`}
+                        >
+                          {isMm ? notif.titleMm : notif.titleEn}
+                        </p>
+                        {!notif.read && (
+                          <span className="mt-1 h-2 w-2 rounded-full bg-[#048A4B] shrink-0" aria-hidden="true" />
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">
+                        {isMm ? notif.bodyMm : notif.bodyEn}
+                      </p>
+                      <p
+                        className="mt-1 text-[10px] text-slate-400 dark:text-slate-500"
+                        title={formatPostDateTime(notif.createdAt)}
+                      >
+                        {formatRelativeTime(notif.createdAt)} · {formatPostDateTime(notif.createdAt)}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

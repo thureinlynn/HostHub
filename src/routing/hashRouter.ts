@@ -1,5 +1,6 @@
 export type AppRoute =
   | { view: 'directory' }
+  | { view: 'groups'; groupId?: string }
   | { view: 'saved' }
   | { view: 'states' }
   | { view: 'settings' }
@@ -10,6 +11,14 @@ export function parseHashRoute(hash: string): AppRoute {
   const cleaned = hash.replace(/^#/, '').trim();
   if (!cleaned || cleaned === '/') {
     return { view: 'directory' };
+  }
+
+  const groupMatch = cleaned.match(/^\/?groups\/([^/?#]+)/i);
+  if (groupMatch && groupMatch[1]) {
+    return { view: 'groups', groupId: decodeURIComponent(groupMatch[1]) };
+  }
+  if (cleaned === '/groups' || cleaned === 'groups') {
+    return { view: 'groups' };
   }
 
   if (cleaned === '/saved' || cleaned === 'saved') {

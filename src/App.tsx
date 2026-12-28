@@ -6,16 +6,80 @@ import { AuthModal } from './components/AuthModal';
 import { ExploreVisuals } from './components/ExploreVisuals';
 import { FilterBar } from './components/FilterBar';
 import { Footer } from './components/Footer';
+import { GroupsView } from './components/GroupsView';
 import { Header } from './components/Header';
+import { IntroGuideModal } from './components/IntroGuideModal';
 import { ListingCard } from './components/ListingCard';
 import { ListingDetail } from './components/ListingDetail';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { RequestDataModal } from './components/RequestDataModal';
 import { SavedView } from './components/SavedView';
 import { SearchHero } from './components/SearchHero';
 import { SettingsView } from './components/SettingsView';
 import { StatesDirectory } from './components/StatesDirectory';
 import { SuggestEditModal } from './components/SuggestEditModal';
+import { INTRO_SEEN_STORAGE_KEY } from './config/appMeta';
+import { onAuthStateChanged } from 'firebase/auth';
 import { UI_COPY, type LanguageCode, type ThemeMode } from './data/i18n';
+import {
+  createStaffAccountInFirebase,
+  deleteUserProfileInFirestore,
+  ensureUserProfile,
+  listUsersFromFirestore,
+  signInWithEmailFirebase,
+  signInWithGoogleFirebase,
+  signOutFirebase,
+  signUpWithEmailFirebase,
+  updateUserRoleInFirestore,
+} from './firebase/authService';
+import { auth, testFirestoreConnection } from './firebase/client';
+import {
+  addPublicReviewDoc,
+  addStateRequestDoc,
+  addSuggestedEditDoc,
+  addUserPointEventDoc,
+  deleteCustomListingDoc,
+  deleteUserFavoriteDoc,
+  fetchActivatedStatesSetting,
+  fetchAiTrainingSetting,
+  fetchPublicCustomListings,
+  fetchPublicReviews,
+  fetchStateRequests,
+  fetchSuggestedEdits,
+  fetchUserFavorites,
+  fetchUserPointEvents,
+  incrementReviewHelpfulDoc,
+  saveActivatedStatesSetting,
+  saveAiTrainingSetting,
+  saveCustomListingDoc,
+  saveUserFavoriteCategoriesDoc,
+  saveUserFavoriteDoc,
+  updateSuggestedEditStatusDoc,
+} from './firebase/dataService';
+import {
+  createGroupCommentInFirestore,
+  createGroupInFirestore,
+  createGroupPostInFirestore,
+  deleteGroupCommentInFirestore,
+  deleteGroupInFirestore,
+  deleteGroupPostInFirestore,
+  fetchCustomGroupsFromFirestore,
+  fetchGroupCommentsFromFirestore,
+  fetchGroupPostsFromFirestore,
+  toggleCommentLikeInFirestore,
+  togglePostLikeInFirestore,
+} from './firebase/groupsService';
+import { PRESET_GROUPS, STARTER_GROUP_COMMENTS, STARTER_GROUP_POSTS } from './data/presetGroups';
+import type {
+  ForumGroup,
+  GroupAccentColor,
+  GroupComment,
+  GroupIconId,
+  GroupPost,
+  PostTopicTag,
+} from './types/groups';
+import { shouldShowIntroGuide } from './utils/appMaintenance';
+import { buildGroupNotifications, makeGroupSlugId } from './utils/groupsForum';
 import {
   deduplicateListings,
   getBundledListingsForState,
@@ -25,8 +89,9 @@ import {
 import { STATES_SEED } from './data/statesSeed';
 import { navigateToHash, parseHashRoute, type AppRoute } from './routing/hashRouter';
 import { searchListings } from './search/engine';
-import { defaultAuthAdapter, isConsoleAuthorized } from './storage/authAdapter';
+import { isConsoleAuthorized } from './storage/authAdapter';
 import { defaultRepository } from './storage/localStorageRepository';
+import { computeUserPointsSummary } from './storage/points';
 import type { AiTrainingConfig } from './types/aiTraining';
 import type { SavedFavorite, UserAccount, UserRole } from './types/auth';
 import type { Review, SuggestedEdit, UserPointsSummary } from './types/community';
@@ -35,6 +100,7 @@ import type { StateDataRequest, StateInfo } from './types/state';
 
 const THEME_STORAGE_KEY = 'hosthub_theme_v1';
 const LANGUAGE_STORAGE_KEY = 'hosthub_language_v1';
+const READ_NOTIFS_STORAGE_KEY = 'hosthub_read_notifications_v1';
 const PAGE_SIZE = 20;
 
 function readInitialTheme(): ThemeMode {
@@ -76,13 +142,10 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [language, setLanguage] = useState<LanguageCode>(readInitialLanguage);
 
-  // User account & Staff directory state (Firebase Auth adapter-ready)
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() =>
-    defaultAuthAdapter.getCurrentUser(),
-  );
-  const [usersList, setUsersList] = useState<UserAccount[]>(() =>
-    defaultAuthAdapter.listUsers(),
-  );
+  // User account & Staff directory state (Real Firebase Auth + Firestore)
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [usersList, setUsersList] = useState<UserAccount[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
   // Search filters & Pagination (20 posts per page)
@@ -132,6 +195,28 @@ export default function App() {
   const [requestModalState, setRequestModalState] = useState<string | undefined>(undefined);
   const [addImportModalOpen, setAddImportModalOpen] = useState(false);
   const [suggestEditListing, setSuggestEditListing] = useState<Listing | null>(null);
+  const [introGuideOpen, setIntroGuideOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const seen = window.localStorage.getItem(INTRO_SEEN_STORAGE_KEY) === 'true';
+    return shouldShowIntroGuide(seen, window.location.search);
+  });
+
+  // Groups Forum state (preset + Firestore custom groups, posts, threaded comments, notifications)
+  const [customGroups, setCustomGroups] = useState<ForumGroup[]>([]);
+  const [groupPosts, setGroupPosts] = useState<GroupPost[]>(STARTER_GROUP_POSTS);
+  const [groupComments, setGroupComments] = useState<GroupComment[]>(STARTER_GROUP_COMMENTS);
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('general');
+  const [readNotificationIds, setReadNotificationIds] = useState<Set<string>>(() => {
+    if (typeof window === 'undefined') return new Set();
+    try {
+      const raw = window.localStorage.getItem(READ_NOTIFS_STORAGE_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
 
   const t = UI_COPY[language];
   const isMm = language === 'mm';
@@ -155,6 +240,113 @@ export default function App() {
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  // Validate Firestore connectivity once on startup and load public directory data
+  useEffect(() => {
+    testFirestoreConnection();
+    let active = true;
+    Promise.allSettled([
+      fetchPublicReviews(),
+      fetchPublicCustomListings(),
+      fetchActivatedStatesSetting(),
+      fetchAiTrainingSetting(),
+      fetchCustomGroupsFromFirestore(),
+      fetchGroupPostsFromFirestore(undefined, 120),
+      fetchGroupCommentsFromFirestore(300),
+    ]).then(([revRes, listRes, statesRes, aiRes, grpRes, postsRes, cmtsRes]) => {
+      if (!active) return;
+      if (revRes.status === 'fulfilled' && revRes.value.length > 0) {
+        setReviews((prev) => {
+          const map = new Map<string, Review>();
+          for (const r of revRes.value) map.set(r.id, r);
+          for (const r of prev) if (!map.has(r.id)) map.set(r.id, r);
+          return Array.from(map.values());
+        });
+      }
+      if (listRes.status === 'fulfilled' && listRes.value.length > 0) {
+        setCustomListings((prev) => deduplicateListings([...listRes.value, ...prev]));
+      }
+      if (statesRes.status === 'fulfilled' && statesRes.value && statesRes.value.length > 0) {
+        setActivatedStateCodes(statesRes.value);
+      }
+      if (aiRes.status === 'fulfilled' && aiRes.value) {
+        setAiTraining(aiRes.value);
+      }
+      if (grpRes.status === 'fulfilled' && grpRes.value.length > 0) {
+        setCustomGroups(grpRes.value);
+      }
+      if (postsRes.status === 'fulfilled' && postsRes.value.length > 0) {
+        setGroupPosts((prev) => {
+          const map = new Map<string, GroupPost>();
+          for (const p of postsRes.value) map.set(p.id, p);
+          for (const p of prev) if (!map.has(p.id)) map.set(p.id, p);
+          return Array.from(map.values());
+        });
+      }
+      if (cmtsRes.status === 'fulfilled' && cmtsRes.value.length > 0) {
+        setGroupComments((prev) => {
+          const map = new Map<string, GroupComment>();
+          for (const c of cmtsRes.value) map.set(c.id, c);
+          for (const c of prev) if (!map.has(c.id)) map.set(c.id, c);
+          return Array.from(map.values());
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Subscribe to real Firebase Auth state
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setCurrentUser(null);
+        setUsersList([]);
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const { user, favoriteCategories: remoteCats } = await ensureUserProfile(fbUser);
+        setCurrentUser(user);
+        if (remoteCats && remoteCats.length > 0) {
+          setFavoriteCategories(remoteCats);
+        }
+
+        const isStaff = isConsoleAuthorized(user);
+        const [favsRes, pointsRes, editsRes, reqsRes, usersRes] = await Promise.allSettled([
+          fetchUserFavorites(user.uid),
+          fetchUserPointEvents(user.uid),
+          fetchSuggestedEdits(isStaff),
+          fetchStateRequests(isStaff),
+          user.role === 'admin' ? listUsersFromFirestore() : Promise.resolve([user]),
+        ]);
+
+        if (favsRes.status === 'fulfilled' && favsRes.value.length > 0) {
+          setFavorites(favsRes.value);
+        }
+        if (pointsRes.status === 'fulfilled' && pointsRes.value.length > 0) {
+          setPointsSummary(computeUserPointsSummary(pointsRes.value));
+        }
+        if (editsRes.status === 'fulfilled') {
+          setSuggestedEdits(editsRes.value);
+        }
+        if (reqsRes.status === 'fulfilled') {
+          setStateRequests(reqsRes.value);
+        }
+        if (usersRes.status === 'fulfilled') {
+          setUsersList(usersRes.value);
+        }
+      } catch (err) {
+        console.error('Failed to sync Firebase user profile:', err);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+
+    return () => unsubscribe();
   }, []);
 
   // Load 50-state index
@@ -328,72 +520,138 @@ export default function App() {
     setFilters((prev) => ({ ...prev, state: upper, category: 'all' }));
   }, []);
 
-  const handleSaveWithCategory = useCallback((listingId: string, categoryLabel: string) => {
-    const nextFavs = defaultRepository.saveFavorite(listingId, categoryLabel);
-    setFavorites(nextFavs);
-    setFavoriteCategories(defaultRepository.getFavoriteCategories());
-  }, []);
+  const handleSaveWithCategory = useCallback(
+    (listingId: string, categoryLabel: string) => {
+      const nextFavs = defaultRepository.saveFavorite(listingId, categoryLabel);
+      setFavorites(nextFavs);
+      const nextCats = defaultRepository.getFavoriteCategories();
+      setFavoriteCategories(nextCats);
+      if (currentUser) {
+        const entry = nextFavs.find((f) => f.listingId === listingId);
+        if (entry) {
+          saveUserFavoriteDoc(currentUser.uid, entry).catch((e) => console.error(e));
+        }
+        saveUserFavoriteCategoriesDoc(currentUser.uid, nextCats).catch((e) => console.error(e));
+      }
+    },
+    [currentUser],
+  );
 
-  const handleUpdateFavoriteNote = useCallback((listingId: string, note: string) => {
-    const nextFavs = defaultRepository.updateFavoriteNote(listingId, note);
-    setFavorites(nextFavs);
-  }, []);
+  const handleUpdateFavoriteNote = useCallback(
+    (listingId: string, note: string) => {
+      const nextFavs = defaultRepository.updateFavoriteNote(listingId, note);
+      setFavorites(nextFavs);
+      if (currentUser) {
+        const entry = nextFavs.find((f) => f.listingId === listingId);
+        if (entry) {
+          saveUserFavoriteDoc(currentUser.uid, entry).catch((e) => console.error(e));
+        }
+      }
+    },
+    [currentUser],
+  );
 
-  const handleRemoveFavorite = useCallback((listingId: string) => {
-    const nextFavs = defaultRepository.removeFavorite(listingId);
-    setFavorites(nextFavs);
-  }, []);
+  const handleRemoveFavorite = useCallback(
+    (listingId: string) => {
+      const nextFavs = defaultRepository.removeFavorite(listingId);
+      setFavorites(nextFavs);
+      if (currentUser) {
+        deleteUserFavoriteDoc(currentUser.uid, listingId).catch((e) => console.error(e));
+      }
+    },
+    [currentUser],
+  );
 
-  const handleAddCategory = useCallback((label: string) => {
-    const next = defaultRepository.addFavoriteCategory(label);
-    setFavoriteCategories(next);
-  }, []);
+  const handleAddCategory = useCallback(
+    (label: string) => {
+      const next = defaultRepository.addFavoriteCategory(label);
+      setFavoriteCategories(next);
+      if (currentUser) {
+        saveUserFavoriteCategoriesDoc(currentUser.uid, next).catch((e) => console.error(e));
+      }
+    },
+    [currentUser],
+  );
 
-  const handleRenameCategory = useCallback((oldLabel: string, newLabel: string) => {
-    const res = defaultRepository.renameFavoriteCategory(oldLabel, newLabel);
-    setFavoriteCategories(res.categories);
-    setFavorites(res.favorites);
-  }, []);
+  const handleRenameCategory = useCallback(
+    (oldLabel: string, newLabel: string) => {
+      const res = defaultRepository.renameFavoriteCategory(oldLabel, newLabel);
+      setFavoriteCategories(res.categories);
+      setFavorites(res.favorites);
+      if (currentUser) {
+        saveUserFavoriteCategoriesDoc(currentUser.uid, res.categories).catch((e) => console.error(e));
+        res.favorites
+          .filter((f) => f.categoryLabel === newLabel)
+          .forEach((f) => saveUserFavoriteDoc(currentUser.uid, f).catch((e) => console.error(e)));
+      }
+    },
+    [currentUser],
+  );
 
-  const handleDeleteCategory = useCallback((label: string) => {
-    const res = defaultRepository.deleteFavoriteCategory(label);
-    setFavoriteCategories(res.categories);
-    setFavorites(res.favorites);
-  }, []);
+  const handleDeleteCategory = useCallback(
+    (label: string) => {
+      const res = defaultRepository.deleteFavoriteCategory(label);
+      setFavoriteCategories(res.categories);
+      setFavorites(res.favorites);
+      if (currentUser) {
+        saveUserFavoriteCategoriesDoc(currentUser.uid, res.categories).catch((e) => console.error(e));
+        res.favorites
+          .filter((f) => f.categoryLabel === 'Favorites')
+          .forEach((f) => saveUserFavoriteDoc(currentUser.uid, f).catch((e) => console.error(e)));
+      }
+    },
+    [currentUser],
+  );
 
-  const handleToggleStateActivation = useCallback((code: string) => {
-    const next = defaultRepository.toggleStateActivation(code);
-    setActivatedStateCodes(next);
-  }, []);
+  const handleToggleStateActivation = useCallback(
+    (code: string) => {
+      const next = defaultRepository.toggleStateActivation(code);
+      setActivatedStateCodes(next);
+      if (currentUser && isConsoleAuthorized(currentUser)) {
+        saveActivatedStatesSetting(next).catch((e) => console.error(e));
+      }
+    },
+    [currentUser],
+  );
 
   const handleCreateStaffAccount = useCallback(
-    (input: {
+    async (input: {
       displayName: string;
       email: string;
       password: string;
       role: 'admin' | 'moderator';
     }) => {
-      const res = defaultAuthAdapter.createStaffAccount(input);
+      const res = await createStaffAccountInFirebase(input);
       if (res.user) {
-        setUsersList(defaultAuthAdapter.listUsers());
+        setUsersList((prev) => [res.user!, ...prev.filter((u) => u.uid !== res.user!.uid)]);
       }
       return res;
     },
     [],
   );
 
-  const handleUpdateUserRole = useCallback((uid: string, nextRole: UserRole) => {
-    const res = defaultAuthAdapter.updateUserRole(uid, nextRole);
-    setUsersList(res.users);
-    setCurrentUser(defaultAuthAdapter.getCurrentUser());
-    return res;
-  }, []);
+  const handleUpdateUserRole = useCallback(
+    (uid: string, nextRole: UserRole) => {
+      const nextUsers = usersList.map((u) => (u.uid === uid ? { ...u, role: nextRole } : u));
+      setUsersList(nextUsers);
+      if (currentUser && currentUser.uid === uid) {
+        setCurrentUser({ ...currentUser, role: nextRole });
+      }
+      updateUserRoleInFirestore(uid, nextRole).catch((e) => console.error(e));
+      return { users: nextUsers };
+    },
+    [usersList, currentUser],
+  );
 
-  const handleDeleteUserAccount = useCallback((uid: string) => {
-    const res = defaultAuthAdapter.deleteUserAccount(uid);
-    setUsersList(res.users);
-    return res;
-  }, []);
+  const handleDeleteUserAccount = useCallback(
+    (uid: string) => {
+      const nextUsers = usersList.filter((u) => u.uid !== uid);
+      setUsersList(nextUsers);
+      deleteUserProfileInFirestore(uid).catch((e) => console.error(e));
+      return { users: nextUsers };
+    },
+    [usersList],
+  );
 
   const handleAddReview = useCallback(
     (input: {
@@ -404,21 +662,41 @@ export default function App() {
       rating: number;
       comment: string;
     }) => {
-      const { pointsSummary: nextPoints } = defaultRepository.addReview(input);
-      setReviews(defaultRepository.getReviews());
+      const { review, pointsSummary: nextPoints } = defaultRepository.addReview(input);
+      setReviews((prev) => [review, ...prev]);
       setPointsSummary(nextPoints);
+      if (currentUser) {
+        addPublicReviewDoc(review).catch((e) => console.error(e));
+        const newestEvent = nextPoints.events[0];
+        if (newestEvent) {
+          addUserPointEventDoc(currentUser.uid, newestEvent).catch((e) => console.error(e));
+        }
+      }
     },
-    [],
+    [currentUser],
   );
 
-  const handleVoteHelpful = useCallback((reviewId: string) => {
-    const { alreadyVoted, pointsSummary: nextPoints } = defaultRepository.voteReviewHelpful(reviewId);
-    if (!alreadyVoted) {
-      setReviews(defaultRepository.getReviews());
-      setVotedReviewIds(defaultRepository.getVotedReviewIds());
-      setPointsSummary(nextPoints);
-    }
-  }, []);
+  const handleVoteHelpful = useCallback(
+    (reviewId: string) => {
+      const { alreadyVoted, pointsSummary: nextPoints } =
+        defaultRepository.voteReviewHelpful(reviewId);
+      if (!alreadyVoted) {
+        setReviews((prev) =>
+          prev.map((r) => (r.id === reviewId ? { ...r, helpful_count: r.helpful_count + 1 } : r)),
+        );
+        setVotedReviewIds(defaultRepository.getVotedReviewIds());
+        setPointsSummary(nextPoints);
+        if (currentUser) {
+          incrementReviewHelpfulDoc(reviewId).catch((e) => console.error(e));
+          const newestEvent = nextPoints.events[0];
+          if (newestEvent) {
+            addUserPointEventDoc(currentUser.uid, newestEvent).catch((e) => console.error(e));
+          }
+        }
+      }
+    },
+    [currentUser],
+  );
 
   const handleAddSuggestedEdit = useCallback(
     (input: {
@@ -429,17 +707,30 @@ export default function App() {
       reason: string;
       source_url: string | null;
     }) => {
-      const { pointsSummary: nextPoints } = defaultRepository.addSuggestedEdit(input);
-      setSuggestedEdits(defaultRepository.getSuggestedEdits());
+      const { edit, pointsSummary: nextPoints } = defaultRepository.addSuggestedEdit(input);
+      setSuggestedEdits((prev) => [edit, ...prev]);
       setPointsSummary(nextPoints);
+      if (currentUser) {
+        addSuggestedEditDoc(edit).catch((e) => console.error(e));
+        const newestEvent = nextPoints.events[0];
+        if (newestEvent) {
+          addUserPointEventDoc(currentUser.uid, newestEvent).catch((e) => console.error(e));
+        }
+      }
     },
-    [],
+    [currentUser],
   );
 
-  const handleUpdateEditStatus = useCallback((editId: string, status: 'pending' | 'applied') => {
-    const next = defaultRepository.updateSuggestedEditStatus(editId, status);
-    setSuggestedEdits(next);
-  }, []);
+  const handleUpdateEditStatus = useCallback(
+    (editId: string, status: 'pending' | 'applied') => {
+      const next = defaultRepository.updateSuggestedEditStatus(editId, status);
+      setSuggestedEdits(next);
+      if (currentUser && isConsoleAuthorized(currentUser)) {
+        updateSuggestedEditStatusDoc(editId, status).catch((e) => console.error(e));
+      }
+    },
+    [currentUser],
+  );
 
   const handleAddStateRequest = useCallback(
     (input: {
@@ -449,16 +740,22 @@ export default function App() {
       categories: string[];
       note: string;
     }) => {
-      defaultRepository.addStateRequest(input);
-      setStateRequests(defaultRepository.getStateRequests());
+      const req = defaultRepository.addStateRequest(input);
+      setStateRequests((prev) => [req, ...prev]);
+      if (currentUser) {
+        addStateRequestDoc(req).catch((e) => console.error(e));
+      }
     },
-    [],
+    [currentUser],
   );
 
   const handleImportListings = useCallback(
     (candidates: Listing[]) => {
       const res = defaultRepository.addListings(candidates, baseStateListings);
-      setCustomListings(defaultRepository.getCustomListings());
+      setCustomListings((prev) => deduplicateListings([...res.added, ...prev]));
+      if (currentUser && isConsoleAuthorized(currentUser)) {
+        res.added.forEach((item) => saveCustomListingDoc(item).catch((e) => console.error(e)));
+      }
       const firstState = res.added[0]?.state;
       if (firstState && firstState !== selectedState && selectedState !== 'ALL') {
         setSelectedState(firstState);
@@ -470,36 +767,63 @@ export default function App() {
         targetState: firstState,
       };
     },
-    [baseStateListings, selectedState],
+    [baseStateListings, selectedState, currentUser],
   );
 
-  const handleDeleteCustomListing = useCallback((id: string) => {
-    const next = defaultRepository.deleteCustomListing(id);
-    setCustomListings(next);
-  }, []);
+  const handleDeleteCustomListing = useCallback(
+    (id: string) => {
+      const next = defaultRepository.deleteCustomListing(id);
+      setCustomListings(next);
+      if (currentUser && isConsoleAuthorized(currentUser)) {
+        deleteCustomListingDoc(id).catch((e) => console.error(e));
+      }
+    },
+    [currentUser],
+  );
 
   const handleAddSynonymRule = useCallback(
     (input: { trigger: string; canonical: string; expandedTerms: string[] }) => {
       const next = defaultRepository.addSynonymRule(input);
       setAiTraining(next);
+      if (currentUser && isConsoleAuthorized(currentUser)) {
+        saveAiTrainingSetting(next).catch((e) => console.error(e));
+      }
     },
-    [],
+    [currentUser],
   );
 
-  const handleToggleSynonymRule = useCallback((ruleId: string) => {
-    const next = defaultRepository.toggleSynonymRule(ruleId);
-    setAiTraining(next);
-  }, []);
+  const handleToggleSynonymRule = useCallback(
+    (ruleId: string) => {
+      const next = defaultRepository.toggleSynonymRule(ruleId);
+      setAiTraining(next);
+      if (currentUser && isConsoleAuthorized(currentUser)) {
+        saveAiTrainingSetting(next).catch((e) => console.error(e));
+      }
+    },
+    [currentUser],
+  );
 
-  const handleDeleteSynonymRule = useCallback((ruleId: string) => {
-    const next = defaultRepository.deleteSynonymRule(ruleId);
-    setAiTraining(next);
-  }, []);
+  const handleDeleteSynonymRule = useCallback(
+    (ruleId: string) => {
+      const next = defaultRepository.deleteSynonymRule(ruleId);
+      setAiTraining(next);
+      if (currentUser && isConsoleAuthorized(currentUser)) {
+        saveAiTrainingSetting(next).catch((e) => console.error(e));
+      }
+    },
+    [currentUser],
+  );
 
-  const handleSaveAiTraining = useCallback((config: AiTrainingConfig) => {
-    const next = defaultRepository.saveAiTrainingConfig(config);
-    setAiTraining(next);
-  }, []);
+  const handleSaveAiTraining = useCallback(
+    (config: AiTrainingConfig) => {
+      const next = defaultRepository.saveAiTrainingConfig(config);
+      setAiTraining(next);
+      if (currentUser && isConsoleAuthorized(currentUser)) {
+        saveAiTrainingSetting(next).catch((e) => console.error(e));
+      }
+    },
+    [currentUser],
+  );
 
   const handleExportCurrentState = useCallback(() => {
     if (selectedState === 'ALL') {
@@ -532,6 +856,250 @@ export default function App() {
     Boolean(activeStateInfo) && activeStateInfo?.status === 'coming_soon' && stateListingsCount === 0;
   const hasConsoleAccess = isConsoleAuthorized(currentUser);
 
+  const allGroups = useMemo(() => {
+    const map = new Map<string, ForumGroup>();
+    for (const g of PRESET_GROUPS) map.set(g.id, g);
+    for (const g of customGroups) map.set(g.id, g);
+    return Array.from(map.values());
+  }, [customGroups]);
+
+  const activeGroupRouteId =
+    route.view === 'groups' && route.groupId ? route.groupId : selectedGroupId;
+
+  useEffect(() => {
+    if (route.view === 'groups' && route.groupId && route.groupId !== selectedGroupId) {
+      setSelectedGroupId(route.groupId);
+    }
+  }, [route, selectedGroupId]);
+
+  const notifications = useMemo(
+    () =>
+      buildGroupNotifications({
+        posts: groupPosts,
+        comments: groupComments,
+        currentUserId: currentUser?.uid ?? null,
+        readIds: readNotificationIds,
+        savedCount: favorites.length,
+      }),
+    [groupPosts, groupComments, currentUser?.uid, readNotificationIds, favorites.length],
+  );
+
+  const persistReadNotifications = (next: Set<string>) => {
+    setReadNotificationIds(next);
+    try {
+      window.localStorage.setItem(READ_NOTIFS_STORAGE_KEY, JSON.stringify(Array.from(next).slice(-100)));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const handleMarkNotificationRead = (id: string) => {
+    if (readNotificationIds.has(id)) return;
+    const next = new Set(readNotificationIds);
+    next.add(id);
+    persistReadNotifications(next);
+  };
+
+  const handleMarkAllNotificationsRead = () => {
+    const next = new Set(readNotificationIds);
+    for (const n of notifications) next.add(n.id);
+    persistReadNotifications(next);
+  };
+
+  const handleCreateGroup = async (input: {
+    nameEn: string;
+    nameMm: string;
+    descriptionEn: string;
+    descriptionMm: string;
+    icon: GroupIconId;
+    color: GroupAccentColor;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'Only admins can create custom groups.' };
+    }
+    const id = makeGroupSlugId(input.nameEn);
+    try {
+      const created = await createGroupInFirestore({
+        id,
+        nameEn: input.nameEn,
+        nameMm: input.nameMm,
+        descriptionEn: input.descriptionEn,
+        descriptionMm: input.descriptionMm,
+        icon: input.icon,
+        color: input.color,
+        isPreset: false,
+        memberCount: 1,
+      });
+      setCustomGroups((prev) => [...prev, created]);
+      setSelectedGroupId(created.id);
+      handleNavigate(`#/groups/${encodeURIComponent(created.id)}`);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to save group to Firestore.',
+      };
+    }
+  };
+
+  const handleDeleteGroup = async (groupId: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!currentUser || currentUser.role !== 'admin') {
+      return { ok: false, error: 'Only admins can delete groups.' };
+    }
+    try {
+      await deleteGroupInFirestore(groupId);
+      setCustomGroups((prev) => prev.filter((g) => g.id !== groupId));
+      if (selectedGroupId === groupId) {
+        setSelectedGroupId('general');
+        handleNavigate('#/groups/general');
+      }
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to delete group.',
+      };
+    }
+  };
+
+  const handleCreateGroupPost = async (input: {
+    groupId: string;
+    content: string;
+    topic: PostTopicTag;
+    imageUrl?: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!currentUser) {
+      setAuthModalOpen(true);
+      return { ok: false, error: 'Please sign in to post.' };
+    }
+    const post: GroupPost = {
+      id: `post-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      groupId: input.groupId,
+      authorId: currentUser.uid,
+      authorName: currentUser.displayName,
+      authorAvatar: currentUser.photoURL,
+      authorRole: currentUser.role,
+      content: input.content,
+      ...(input.imageUrl ? { imageUrl: input.imageUrl } : {}),
+      topic: input.topic,
+      likedBy: [],
+      commentCount: 0,
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      await createGroupPostInFirestore(post);
+      setGroupPosts((prev) => [post, ...prev]);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not publish post.',
+      };
+    }
+  };
+
+  const handleTogglePostLike = (postId: string) => {
+    if (!currentUser) {
+      setAuthModalOpen(true);
+      return;
+    }
+    const target = groupPosts.find((p) => p.id === postId);
+    if (!target) return;
+    const willLike = !target.likedBy.includes(currentUser.uid);
+    setGroupPosts((prev) =>
+      prev.map((p) => {
+        if (p.id !== postId) return p;
+        const nextLiked = willLike
+          ? [...new Set([...p.likedBy, currentUser.uid])]
+          : p.likedBy.filter((uid) => uid !== currentUser.uid);
+        return { ...p, likedBy: nextLiked };
+      }),
+    );
+    if (!target.isStarter) {
+      togglePostLikeInFirestore(postId, currentUser.uid, willLike).catch(() => {});
+    }
+  };
+
+  const handleDeleteGroupPost = (postId: string) => {
+    const target = groupPosts.find((p) => p.id === postId);
+    if (!target || target.isStarter) return;
+    setGroupPosts((prev) => prev.filter((p) => p.id !== postId));
+    setGroupComments((prev) => prev.filter((c) => c.postId !== postId));
+    deleteGroupPostInFirestore(postId).catch(() => {});
+  };
+
+  const handleCreateGroupComment = async (input: {
+    postId: string;
+    groupId: string;
+    parentCommentId: string | null;
+    content: string;
+    isStarterPost: boolean;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!currentUser) {
+      setAuthModalOpen(true);
+      return { ok: false, error: 'Please sign in to comment.' };
+    }
+    const comment: GroupComment = {
+      id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      postId: input.postId,
+      groupId: input.groupId,
+      parentCommentId: input.parentCommentId,
+      authorId: currentUser.uid,
+      authorName: currentUser.displayName,
+      authorAvatar: currentUser.photoURL,
+      authorRole: currentUser.role,
+      content: input.content,
+      likedBy: [],
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      await createGroupCommentInFirestore(comment, input.isStarterPost);
+      setGroupComments((prev) => [...prev, comment]);
+      setGroupPosts((prev) =>
+        prev.map((p) =>
+          p.id === input.postId ? { ...p, commentCount: p.commentCount + 1 } : p,
+        ),
+      );
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not post comment.',
+      };
+    }
+  };
+
+  const handleToggleCommentLike = (commentId: string) => {
+    if (!currentUser) {
+      setAuthModalOpen(true);
+      return;
+    }
+    const target = groupComments.find((c) => c.id === commentId);
+    if (!target) return;
+    const willLike = !target.likedBy.includes(currentUser.uid);
+    setGroupComments((prev) =>
+      prev.map((c) => {
+        if (c.id !== commentId) return c;
+        const nextLiked = willLike
+          ? [...new Set([...c.likedBy, currentUser.uid])]
+          : c.likedBy.filter((uid) => uid !== currentUser.uid);
+        return { ...c, likedBy: nextLiked };
+      }),
+    );
+    if (!target.isStarter) {
+      toggleCommentLikeInFirestore(commentId, currentUser.uid, willLike).catch(() => {});
+    }
+  };
+
+  const handleDeleteGroupComment = (commentId: string) => {
+    const target = groupComments.find((c) => c.id === commentId);
+    if (!target || target.isStarter) return;
+    setGroupComments((prev) =>
+      prev.filter((c) => c.id !== commentId && c.parentCommentId !== commentId),
+    );
+    deleteGroupCommentInFirestore(commentId).catch(() => {});
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-transparent text-slate-900 dark:text-slate-100">
       <Header
@@ -540,13 +1108,49 @@ export default function App() {
         pointsSummary={pointsSummary}
         currentUser={currentUser}
         language={language}
+        notifications={notifications}
+        onMarkNotificationRead={handleMarkNotificationRead}
+        onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
         onNavigate={handleNavigate}
         onOpenAuthModal={() => setAuthModalOpen(true)}
       />
 
       <div className="flex-1">
+        {route.view === 'groups' && (
+          <GroupsView
+            groups={allGroups}
+            selectedGroupId={activeGroupRouteId}
+            posts={groupPosts}
+            comments={groupComments}
+            currentUser={currentUser}
+            language={language}
+            onSelectGroup={(id) => {
+              setSelectedGroupId(id);
+              handleNavigate(`#/groups/${encodeURIComponent(id)}`);
+            }}
+            onOpenAuthModal={() => setAuthModalOpen(true)}
+            onCreateGroup={handleCreateGroup}
+            onDeleteGroup={handleDeleteGroup}
+            onCreatePost={handleCreateGroupPost}
+            onTogglePostLike={handleTogglePostLike}
+            onDeletePost={handleDeleteGroupPost}
+            onCreateComment={handleCreateGroupComment}
+            onToggleCommentLike={handleToggleCommentLike}
+            onDeleteComment={handleDeleteGroupComment}
+          />
+        )}
+
         {route.view === 'admin' &&
-          (hasConsoleAccess && currentUser ? (
+          (!authReady ? (
+            <main className="max-w-xl mx-auto px-4 py-16">
+              <div className="liquid-glass-strong rounded-2xl p-8 text-center">
+                <div className="mx-auto h-8 w-8 rounded-full border-2 border-[#048A4B]/30 border-t-[#048A4B] animate-spin" />
+                <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">
+                  {isMm ? 'အကောင့်အခြေအနေ စစ်ဆေးနေသည်...' : 'Checking session...'}
+                </p>
+              </div>
+            </main>
+          ) : hasConsoleAccess && currentUser ? (
             <AdminConsole
               states={effectiveStates}
               selectedState={selectedState}
@@ -620,6 +1224,7 @@ export default function App() {
             onSetLanguage={setLanguage}
             onOpenAuthModal={() => setAuthModalOpen(true)}
             onOpenAdminConsole={() => handleNavigate('#/admin')}
+            onOpenIntroGuide={() => setIntroGuideOpen(true)}
             onBack={() => handleNavigate('#/')}
           />
         )}
@@ -980,33 +1585,31 @@ export default function App() {
         language={language}
         onClose={() => setAuthModalOpen(false)}
         onOpenAdminConsole={() => handleNavigate('#/admin')}
-        onEmailSignUp={(input) => {
-          const res = defaultAuthAdapter.signUpWithEmail(input);
+        onEmailSignUp={async (input) => {
+          const res = await signUpWithEmailFirebase(input);
           if (res.user) {
             setCurrentUser(res.user);
-            setUsersList(defaultAuthAdapter.listUsers());
           }
           return res;
         }}
-        onEmailSignIn={(input) => {
-          const res = defaultAuthAdapter.signInWithEmail(input);
+        onEmailSignIn={async (input) => {
+          const res = await signInWithEmailFirebase(input);
           if (res.user) {
             setCurrentUser(res.user);
-            setUsersList(defaultAuthAdapter.listUsers());
           }
           return res;
         }}
-        onGoogleSignIn={(input) => {
-          const res = defaultAuthAdapter.signInWithGoogle(input);
+        onGoogleSignIn={async () => {
+          const res = await signInWithGoogleFirebase();
           if (res.user) {
             setCurrentUser(res.user);
-            setUsersList(defaultAuthAdapter.listUsers());
           }
           return res;
         }}
-        onSignOut={() => {
-          defaultAuthAdapter.signOut();
+        onSignOut={async () => {
+          await signOutFirebase();
           setCurrentUser(null);
+          setUsersList([]);
         }}
       />
 
@@ -1038,6 +1641,21 @@ export default function App() {
           onSubmit={handleAddSuggestedEdit}
         />
       )}
+
+      <IntroGuideModal
+        isOpen={introGuideOpen}
+        language={language}
+        onClose={() => setIntroGuideOpen(false)}
+        onComplete={() => {
+          try {
+            window.localStorage.setItem(INTRO_SEEN_STORAGE_KEY, 'true');
+          } catch {
+            // Ignore storage quota errors
+          }
+        }}
+      />
+
+      <OfflineIndicator language={language} />
     </div>
   );
 }

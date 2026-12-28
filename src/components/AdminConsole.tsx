@@ -70,7 +70,7 @@ interface AdminConsoleProps {
     email: string;
     password: string;
     role: 'admin' | 'moderator';
-  }) => { user: UserAccount | null; error?: string };
+  }) => Promise<{ user: UserAccount | null; error?: string }> | { user: UserAccount | null; error?: string };
   onUpdateUserRole: (uid: string, role: UserRole) => { users: UserAccount[]; error?: string };
   onDeleteUserAccount: (uid: string) => { users: UserAccount[]; error?: string };
 }
@@ -452,10 +452,10 @@ export function AdminConsole({
     );
   }, [states, activatedStateCodes, regionFilter]);
 
-  const handleCreateStaffSubmit = (e: React.FormEvent) => {
+  const handleCreateStaffSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setStaffFeedback(null);
-    const res = onCreateStaffAccount({
+    const res = await onCreateStaffAccount({
       displayName: staffName,
       email: staffEmail,
       password: staffPassword,

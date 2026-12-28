@@ -5,6 +5,7 @@ export const UI_COPY = {
   en: {
     navSearch: 'Search',
     navStates: 'Regions',
+    navGroups: 'Groups',
     navSaved: 'Saved',
     navSettings: 'Settings',
     navAdmin: 'Admin Console',
@@ -42,6 +43,7 @@ export const UI_COPY = {
   mm: {
     navSearch: 'ရှာဖွေရန်',
     navStates: 'ဒေသများ',
+    navGroups: 'အဖွဲ့များ',
     navSaved: 'သိမ်းထားမှု',
     navSettings: 'ဆက်တင်',
     navAdmin: 'Admin Console',

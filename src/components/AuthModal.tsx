@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
+  Loader2,
   Lock,
   LogOut,
   Mail,
@@ -12,10 +13,16 @@ import {
   X,
 } from 'lucide-react';
 import type { LanguageCode } from '../data/i18n';
+import { resendVerificationEmail } from '../firebase/authService';
 import { buildDiceBearHumanAvatar, isConsoleAuthorized } from '../storage/authAdapter';
 import type { UserAccount } from '../types/auth';
 import type { UserPointsSummary } from '../types/community';
 import { UserAvatar } from './UserAvatar';
+
+interface AuthResult {
+  user: UserAccount | null;
+  error?: string;
+}
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -25,19 +32,10 @@ interface AuthModalProps {
   language: LanguageCode;
   onClose: () => void;
   onOpenAdminConsole: () => void;
-  onEmailSignUp: (input: { displayName: string; email: string; password: string }) => {
-    user: UserAccount | null;
-    error?: string;
-  };
-  onEmailSignIn: (input: { email: string; password: string }) => {
-    user: UserAccount | null;
-    error?: string;
-  };
-  onGoogleSignIn: (input: { displayName: string; email: string; googlePhotoUrl?: string }) => {
-    user: UserAccount | null;
-    error?: string;
-  };
-  onSignOut: () => void;
+  onEmailSignUp: (input: { displayName: string; email: string; password: string }) => Promise<AuthResult>;
+  onEmailSignIn: (input: { email: string; password: string }) => Promise<AuthResult>;
+  onGoogleSignIn: () => Promise<AuthResult>;
+  onSignOut: () => Promise<void>;
 }
 
 function GoogleIcon() {
@@ -81,10 +79,14 @@ export function AuthModal({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [loadingAction, setLoadingAction] = useState<'google' | 'email' | 'signout' | null>(null);
   const [error, setError] = useState('');
+  const [verifyMessage, setVerifyMessage] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
+    setError('');
+    setVerifyMessage('');
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -97,34 +99,69 @@ export function AuthModal({
   const isMm = language === 'mm';
   const hasConsoleAccess = isConsoleAuthorized(currentUser);
   const liveAvatarPreview = buildDiceBearHumanAvatar(email || displayName || 'hosthub-member');
+  const isBusy = loadingAction !== null;
 
-  const handleInstantGoogle = () => {
+  const handleInstantGoogle = async () => {
+    if (isBusy) return;
     setError('');
-    const result = onGoogleSignIn({
-      displayName: 'Google Member',
-      email: 'member@gmail.com',
-    });
-    if (result.error) {
-      setError(result.error);
-      return;
+    setLoadingAction('google');
+    try {
+      const result = await onGoogleSignIn();
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      onClose();
+    } finally {
+      setLoadingAction(null);
     }
-    onClose();
   };
 
-  const handleSubmitEmail = (e: React.FormEvent) => {
+  const handleSubmitEmail = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isBusy) return;
     setError('');
-    const result =
-      mode === 'signup'
-        ? onEmailSignUp({ displayName, email, password })
-        : onEmailSignIn({ email, password });
+    setLoadingAction('email');
+    try {
+      const result =
+        mode === 'signup'
+          ? await onEmailSignUp({ displayName, email, password })
+          : await onEmailSignIn({ email, password });
 
-    if (result.error) {
-      setError(result.error);
-      return;
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      setPassword('');
+      onClose();
+    } finally {
+      setLoadingAction(null);
     }
-    setPassword('');
-    onClose();
+  };
+
+  const handleSignOut = async () => {
+    if (isBusy) return;
+    setLoadingAction('signout');
+    try {
+      await onSignOut();
+      onClose();
+    } finally {
+      setLoadingAction(null);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setVerifyMessage('');
+    const res = await resendVerificationEmail();
+    if (res.ok) {
+      setVerifyMessage(
+        isMm
+          ? 'အတည်ပြုအီးမေးလ် ပြန်လည်ပေးပို့ပြီးပါပြီ။ Inbox ကို စစ်ဆေးပါ။'
+          : 'Verification email sent! Check your inbox.',
+      );
+    } else if (res.error) {
+      setVerifyMessage(res.error);
+    }
   };
 
   const roleLabel = currentUser?.isMasterAdmin
@@ -142,8 +179,9 @@ export function AuthModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
+      data-testid="auth-modal"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !isBusy) onClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-sm animate-snappy-enter"
     >
@@ -151,9 +189,10 @@ export function AuthModal({
         {/* Close Button */}
         <button
           type="button"
+          disabled={isBusy}
           onClick={onClose}
           aria-label="Close account modal"
-          className="absolute right-4 top-4 h-9 w-9 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 btn-snappy cursor-pointer"
+          className="absolute right-4 top-4 h-9 w-9 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 btn-snappy cursor-pointer disabled:opacity-40"
         >
           <X className="h-4.5 w-4.5" aria-hidden="true" />
         </button>
@@ -179,6 +218,24 @@ export function AuthModal({
                 {roleLabel}
               </span>
             </div>
+
+            {currentUser.provider === 'email' && currentUser.emailVerified === false && (
+              <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
+                <p>
+                  {isMm
+                    ? 'သင့်အီးမေးလ်ကို အတည်ပြုရန် Inbox ကို စစ်ဆေးပါ။'
+                    : 'Please verify your email address via the link sent to your inbox.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleResendVerification}
+                  className="font-semibold text-[#048A4B] dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  {isMm ? 'အတည်ပြုအီးမေးလ် ပြန်ပို့ရန်' : 'Resend verification email'}
+                </button>
+                {verifyMessage && <p className="text-[11px] font-medium">{verifyMessage}</p>}
+              </div>
+            )}
 
             {hasConsoleAccess && (
               <button
@@ -220,13 +277,15 @@ export function AuthModal({
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  onSignOut();
-                  onClose();
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold btn-snappy cursor-pointer"
+                disabled={isBusy}
+                onClick={handleSignOut}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold btn-snappy cursor-pointer disabled:opacity-50"
               >
-                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                {loadingAction === 'signout' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
                 <span>{isMm ? 'အကောင့်ထွက်ရန်' : 'Sign out'}</span>
               </button>
             </div>
@@ -257,15 +316,28 @@ export function AuthModal({
               </p>
             </div>
 
-            {/* 1-Click Instant Google Sign-In (No form fields) */}
+            {/* 1-Click Real Firebase Google Sign-In */}
             <button
               type="button"
               data-testid="auth-google-instant-btn"
+              disabled={isBusy}
               onClick={handleInstantGoogle}
-              className="mt-6 w-full h-12 px-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800/90 text-slate-800 dark:text-white text-sm font-semibold flex items-center justify-center gap-3 shadow-2xs btn-snappy cursor-pointer"
+              className="mt-6 w-full h-12 px-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800/90 text-slate-800 dark:text-white text-sm font-semibold flex items-center justify-center gap-3 shadow-2xs btn-snappy cursor-pointer disabled:opacity-60 disabled:cursor-wait"
             >
-              <GoogleIcon />
-              <span>{isMm ? 'Google ဖြင့် ဆက်လက်လုပ်ဆောင်ရန်' : 'Continue with Google'}</span>
+              {loadingAction === 'google' ? (
+                <Loader2 className="h-5 w-5 animate-spin text-[#048A4B]" aria-hidden="true" />
+              ) : (
+                <GoogleIcon />
+              )}
+              <span>
+                {loadingAction === 'google'
+                  ? isMm
+                    ? 'Google ဖြင့် ဝင်နေသည်...'
+                    : 'Signing in with Google...'
+                  : isMm
+                    ? 'Google ဖြင့် ဆက်လက်လုပ်ဆောင်ရန်'
+                    : 'Continue with Google'}
+              </span>
             </button>
 
             {/* Minimal Divider */}
@@ -292,6 +364,7 @@ export function AuthModal({
                     id="auth-name"
                     type="text"
                     required
+                    disabled={isBusy}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder={isMm ? 'သင့်အမည်' : 'Your name'}
@@ -319,6 +392,7 @@ export function AuthModal({
                   id="auth-email"
                   type="email"
                   required
+                  disabled={isBusy}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={isMm ? 'အီးမေးလ်လိပ်စာ' : 'Email address'}
@@ -339,6 +413,7 @@ export function AuthModal({
                   type={showPassword ? 'text' : 'password'}
                   required
                   minLength={6}
+                  disabled={isBusy}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={isMm ? 'စကားဝှက် (အနည်းဆုံး ၆ လုံး)' : 'Password (min 6 chars)'}
@@ -359,13 +434,23 @@ export function AuthModal({
               </div>
 
               {error && (
-                <p className="text-xs font-semibold text-[#DC2626] px-1">{error}</p>
+                <p
+                  role="alert"
+                  data-testid="auth-error-message"
+                  className="text-xs font-semibold text-[#DC2626] dark:text-red-400 px-1 leading-relaxed"
+                >
+                  {error}
+                </p>
               )}
 
               <button
                 type="submit"
-                className="mt-1 w-full h-12 rounded-2xl bg-[#048A4B] hover:bg-[#036E3C] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-[0_8px_20px_-6px_rgba(4,138,75,0.45)] btn-snappy cursor-pointer"
+                disabled={isBusy}
+                className="mt-1 w-full h-12 rounded-2xl bg-[#048A4B] hover:bg-[#036E3C] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-[0_8px_20px_-6px_rgba(4,138,75,0.45)] btn-snappy cursor-pointer disabled:opacity-60 disabled:cursor-wait"
               >
+                {loadingAction === 'email' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : null}
                 <span>
                   {mode === 'signup'
                     ? isMm
@@ -375,7 +460,7 @@ export function AuthModal({
                       ? 'အီးမေးလ်ဖြင့် ဝင်မည်'
                       : 'Sign In with Email'}
                 </span>
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                {loadingAction !== 'email' && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
               </button>
             </form>
 

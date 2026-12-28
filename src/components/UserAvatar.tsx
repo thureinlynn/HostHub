@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface UserAvatarProps {
   name: string;
@@ -8,6 +8,10 @@ interface UserAvatarProps {
 
 export function UserAvatar({ name, photoURL, sizeClass = 'h-8 w-8' }: UserAvatarProps) {
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [photoURL]);
 
   const initials =
     name

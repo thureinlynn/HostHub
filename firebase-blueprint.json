@@ -1,0 +1,358 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile containing role and PII (email). Strictly restricted to the owner and admins.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["google", "email"]
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "moderator", "admin"]
+        },
+        "isMasterAdmin": {
+          "type": "boolean"
+        },
+        "favoriteCategories": {
+          "type": "array",
+          "description": "Bounded list of custom favorite folder labels (max 20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "provider", "photoURL", "role", "createdAt", "updatedAt"]
+    },
+    "SavedFavorite": {
+      "title": "SavedFavorite",
+      "description": "A user's saved business bookmark stored under their private user subcollection.",
+      "type": "object",
+      "properties": {
+        "listingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "categoryLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["listingId", "categoryLabel", "savedAt"]
+    },
+    "PointEvent": {
+      "title": "PointEvent",
+      "description": "Immutable community points event owned by a signed-in user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["review", "suggest_edit", "helpful_vote"]
+        },
+        "points": {
+          "type": "number"
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "userId", "action", "points", "target_id", "createdAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Public listing review without PII.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "listing_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "author_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "author_avatar": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "rating": {
+          "type": "number"
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "helpful_count": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "listing_id", "user_id", "author_name", "rating", "comment", "helpful_count", "createdAt"]
+    },
+    "SuggestedEdit": {
+      "title": "SuggestedEdit",
+      "description": "Community edit suggestion for a listing, triaged by admins/moderators.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "listing_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "listing_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "suggested_value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "source_url": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "applied"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "user_id", "listing_id", "listing_name", "field", "suggested_value", "status", "createdAt"]
+    },
+    "StateDataRequest": {
+      "title": "StateDataRequest",
+      "description": "User request to expand HostHub into a new US state.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "state_code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 2
+        },
+        "state_name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "categories": {
+          "type": "array"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "user_id", "state_code", "state_name", "categories", "createdAt"]
+    },
+    "CustomListing": {
+      "title": "CustomListing",
+      "description": "Admin/Moderator managed service listing added beyond bundled JSON seeds.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "name_en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "state": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 2
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "slug", "name_en", "category", "state", "city", "verified", "updatedAt"]
+    },
+    "AppSetting": {
+      "title": "AppSetting",
+      "description": "Public directory configuration documents (e.g., activated_states, ai_training) editable only by staff.",
+      "type": "object",
+      "properties": {
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles and roles."
+    },
+    "/users/{userId}/favorites/{listingId}": {
+      "schema": { "$ref": "#/entities/SavedFavorite" },
+      "description": "Per-user saved business bookmarks with folder category and note."
+    },
+    "/users/{userId}/pointEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/PointEvent" },
+      "description": "Per-user immutable community point history."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Public community reviews and ratings (no PII)."
+    },
+    "/suggested_edits/{editId}": {
+      "schema": { "$ref": "#/entities/SuggestedEdit" },
+      "description": "Suggested edits queued for admin/moderator review."
+    },
+    "/state_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/StateDataRequest" },
+      "description": "Community requests to expand HostHub to new US regions."
+    },
+    "/custom_listings/{listingId}": {
+      "schema": { "$ref": "#/entities/CustomListing" },
+      "description": "Staff-added service listings merged into the directory."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSetting" },
+      "description": "Global directory configuration documents (activated_states, ai_training)."
+    }
+  }
+}
