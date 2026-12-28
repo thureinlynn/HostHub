@@ -1016,7 +1016,9 @@ export default function App() {
       }),
     );
     if (!target.isStarter) {
-      togglePostLikeInFirestore(postId, currentUser.uid, willLike).catch(() => {});
+      togglePostLikeInFirestore(postId, currentUser.uid, willLike).catch((err) => {
+        console.warn('Could not sync post like:', err);
+      });
     }
   };
 
@@ -1025,7 +1027,9 @@ export default function App() {
     if (!target || target.isStarter) return;
     setGroupPosts((prev) => prev.filter((p) => p.id !== postId));
     setGroupComments((prev) => prev.filter((c) => c.postId !== postId));
-    deleteGroupPostInFirestore(postId).catch(() => {});
+    deleteGroupPostInFirestore(postId).catch((err) => {
+      console.warn('Could not delete post in Firestore:', err);
+    });
   };
 
   const handleCreateGroupComment = async (input: {
@@ -1087,7 +1091,9 @@ export default function App() {
       }),
     );
     if (!target.isStarter) {
-      toggleCommentLikeInFirestore(commentId, currentUser.uid, willLike).catch(() => {});
+      toggleCommentLikeInFirestore(commentId, currentUser.uid, willLike).catch((err) => {
+        console.warn('Could not sync comment like:', err);
+      });
     }
   };
 
@@ -1097,7 +1103,9 @@ export default function App() {
     setGroupComments((prev) =>
       prev.filter((c) => c.id !== commentId && c.parentCommentId !== commentId),
     );
-    deleteGroupCommentInFirestore(commentId).catch(() => {});
+    deleteGroupCommentInFirestore(commentId).catch((err) => {
+      console.warn('Could not delete comment in Firestore:', err);
+    });
   };
 
   return (

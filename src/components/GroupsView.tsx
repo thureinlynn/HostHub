@@ -168,12 +168,14 @@ export function GroupsView({
   // Comments & reply UI state
   const [expandedPostIds, setExpandedPostIds] = useState<Set<string>>(() => new Set());
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [commentErrorByPost, setCommentErrorByPost] = useState<Record<string, string>>({});
   const [activeReplyTarget, setActiveReplyTarget] = useState<{
     postId: string;
     commentId: string;
     authorName: string;
   } | null>(null);
   const [replyDraft, setReplyDraft] = useState('');
+  const [replyError, setReplyError] = useState('');
   const [submittingCommentId, setSubmittingCommentId] = useState<string | null>(null);
 
   // Share feedback
@@ -186,12 +188,15 @@ export function GroupsView({
   const sentinelRef = useRef<HTMLDivElement>(null);
   const loadTimerRef = useRef<number | null>(null);
 
-  // Reset pagination when switching groups
+  // Reset pagination & expand first post when switching groups
   useEffect(() => {
     setVisibleCount(POSTS_PAGE_SIZE);
     setIsLoadingOlder(false);
     setPostError('');
+    setReplyError('');
+    setCommentErrorByPost({});
     setActiveReplyTarget(null);
+    setExpandedPostIds(new Set());
     if (loadTimerRef.current) {
       window.clearTimeout(loadTimerRef.current);
       loadTimerRef.current = null;
@@ -334,6 +339,7 @@ export function GroupsView({
     const text = (commentDrafts[post.id] || '').trim();
     if (!text) return;
     setSubmittingCommentId(post.id);
+    setCommentErrorByPost((prev) => ({ ...prev, [post.id]: '' }));
     try {
       const res = await onCreateComment({
         postId: post.id,
@@ -345,6 +351,11 @@ export function GroupsView({
       if (res.ok) {
         setCommentDrafts((prev) => ({ ...prev, [post.id]: '' }));
         setExpandedPostIds((prev) => new Set(prev).add(post.id));
+      } else {
+        setCommentErrorByPost((prev) => ({
+          ...prev,
+          [post.id]: res.error || (isMm ? 'မှတ်ချက် တင်၍မရပါ။' : 'Could not post comment.'),
+        }));
       }
     } finally {
       setSubmittingCommentId(null);
@@ -359,6 +370,7 @@ export function GroupsView({
     const text = replyDraft.trim();
     if (!text) return;
     setSubmittingCommentId(parentCommentId);
+    setReplyError('');
     try {
       const res = await onCreateComment({
         postId: post.id,
@@ -371,6 +383,8 @@ export function GroupsView({
         setReplyDraft('');
         setActiveReplyTarget(null);
         setExpandedPostIds((prev) => new Set(prev).add(post.id));
+      } else {
+        setReplyError(res.error || (isMm ? 'ပြန်ဖြေ၍မရပါ။' : 'Could not post reply.'));
       }
     } finally {
       setSubmittingCommentId(null);
@@ -529,10 +543,17 @@ export function GroupsView({
               <textarea
                 rows={2}
                 maxLength={3000}
+                readOnly={!currentUser}
                 value={composerText}
                 onChange={(e) => setComposerText(e.target.value)}
-                onFocus={() => {
+                onClick={() => {
                   if (!currentUser) onOpenAuthModal();
+                }}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && currentUser) {
+                    e.preventDefault();
+                    void handlePublishPost(e as unknown as React.FormEvent);
+                  }
                 }}
                 placeholder={
                   isMm
@@ -829,6 +850,7 @@ export function GroupsView({
                                           authorName: comment.authorName,
                                         });
                                         setReplyDraft('');
+                                        setReplyError('');
                                       }}
                                       className="cursor-pointer hover:underline"
                                     >
@@ -924,43 +946,54 @@ export function GroupsView({
                                   })}
 
                                   {activeReplyTarget?.commentId === comment.id && (
-                                    <form
-                                      onSubmit={(e) => {
-                                        e.preventDefault();
-                                        handleAddReply(post, comment.id);
-                                      }}
-                                      className="flex items-center gap-2 pt-1"
-                                    >
-                                      {currentUser && (
-                                        <UserAvatar
-                                          name={currentUser.displayName}
-                                          photoURL={currentUser.photoURL}
-                                          sizeClass="h-7 w-7"
-                                        />
-                                      )}
-                                      <input
-                                        type="text"
-                                        autoFocus
-                                        maxLength={1500}
-                                        value={replyDraft}
-                                        onChange={(e) => setReplyDraft(e.target.value)}
-                                        placeholder={
-                                          isMm
-                                            ? `${activeReplyTarget.authorName} ထံ ပြန်ဖြေပါ...`
-                                            : `Reply to ${activeReplyTarget.authorName}...`
-                                        }
-                                        className="flex-1 h-9 px-3 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#048A4B]"
-                                      />
-                                      <button
-                                        type="submit"
-                                        disabled={
-                                          submittingCommentId === comment.id || !replyDraft.trim()
-                                        }
-                                        className="h-9 px-3 rounded-full bg-[#048A4B] text-white text-xs font-semibold inline-flex items-center justify-center disabled:opacity-50 cursor-pointer"
+                                    <div className="space-y-1.5 pt-1">
+                                      <form
+                                        onSubmit={(e) => {
+                                          e.preventDefault();
+                                          handleAddReply(post, comment.id);
+                                        }}
+                                        className="flex items-center gap-2"
                                       >
-                                        <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                                      </button>
-                                    </form>
+                                        {currentUser && (
+                                          <UserAvatar
+                                            name={currentUser.displayName}
+                                            photoURL={currentUser.photoURL}
+                                            sizeClass="h-7 w-7"
+                                          />
+                                        )}
+                                        <input
+                                          type="text"
+                                          autoFocus
+                                          maxLength={1500}
+                                          value={replyDraft}
+                                          onChange={(e) => setReplyDraft(e.target.value)}
+                                          placeholder={
+                                            isMm
+                                              ? `${activeReplyTarget.authorName} ထံ ပြန်ဖြေပါ...`
+                                              : `Reply to ${activeReplyTarget.authorName}...`
+                                          }
+                                          className="flex-1 h-9 px-3 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#048A4B]"
+                                        />
+                                        <button
+                                          type="submit"
+                                          disabled={
+                                            submittingCommentId === comment.id || !replyDraft.trim()
+                                          }
+                                          className="h-9 px-3 rounded-full bg-[#048A4B] text-white text-xs font-semibold inline-flex items-center justify-center disabled:opacity-50 cursor-pointer"
+                                        >
+                                          {submittingCommentId === comment.id ? (
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                          ) : (
+                                            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                                          )}
+                                        </button>
+                                      </form>
+                                      {replyError && (
+                                        <p role="alert" className="text-[11px] font-medium text-red-600 dark:text-red-400 pl-9">
+                                          {replyError}
+                                        </p>
+                                      )}
+                                    </div>
                                   )}
                                 </div>
                               )}
@@ -969,56 +1002,68 @@ export function GroupsView({
                         })}
 
                         {/* Add Top-level Comment Input */}
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            handleAddTopComment(post);
-                          }}
-                          className="flex items-center gap-2 pt-1"
-                        >
-                          {currentUser ? (
-                            <UserAvatar
-                              name={currentUser.displayName}
-                              photoURL={currentUser.photoURL}
-                              sizeClass="h-8 w-8"
-                            />
-                          ) : (
-                            <div className="h-8 w-8 rounded-full bg-slate-200 dark:bg-slate-800 shrink-0" />
-                          )}
-                          <input
-                            type="text"
-                            maxLength={1500}
-                            value={commentDrafts[post.id] || ''}
-                            onChange={(e) =>
-                              setCommentDrafts((prev) => ({
-                                ...prev,
-                                [post.id]: e.target.value,
-                              }))
-                            }
-                            onFocus={() => {
-                              if (!currentUser) onOpenAuthModal();
+                        <div className="space-y-1.5 pt-1">
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              handleAddTopComment(post);
                             }}
-                            placeholder={
-                              isMm ? 'မှတ်ချက် ရေးသားပါ...' : 'Write a comment...'
-                            }
-                            className="flex-1 h-9 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#048A4B]"
-                          />
-                          <button
-                            type="submit"
-                            disabled={
-                              submittingCommentId === post.id ||
-                              !(commentDrafts[post.id] || '').trim()
-                            }
-                            aria-label="Send comment"
-                            className="h-9 w-9 rounded-full bg-[#048A4B] hover:bg-[#036E3C] text-white inline-flex items-center justify-center disabled:opacity-50 cursor-pointer shrink-0"
+                            className="flex items-center gap-2"
                           >
-                            {submittingCommentId === post.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            {currentUser ? (
+                              <UserAvatar
+                                name={currentUser.displayName}
+                                photoURL={currentUser.photoURL}
+                                sizeClass="h-8 w-8"
+                              />
                             ) : (
-                              <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                              <div className="h-8 w-8 rounded-full bg-slate-200 dark:bg-slate-800 shrink-0" />
                             )}
-                          </button>
-                        </form>
+                            <input
+                              type="text"
+                              readOnly={!currentUser}
+                              maxLength={1500}
+                              value={commentDrafts[post.id] || ''}
+                              onChange={(e) =>
+                                setCommentDrafts((prev) => ({
+                                  ...prev,
+                                  [post.id]: e.target.value,
+                                }))
+                              }
+                              onClick={() => {
+                                if (!currentUser) onOpenAuthModal();
+                              }}
+                              placeholder={
+                                isMm ? 'မှတ်ချက် ရေးသားပါ...' : 'Write a comment...'
+                              }
+                              className="flex-1 h-9 px-3.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#048A4B]"
+                            />
+                            <button
+                              type="submit"
+                              disabled={
+                                submittingCommentId === post.id ||
+                                !(commentDrafts[post.id] || '').trim()
+                              }
+                              aria-label="Send comment"
+                              className="h-9 w-9 rounded-full bg-[#048A4B] hover:bg-[#036E3C] text-white inline-flex items-center justify-center disabled:opacity-50 cursor-pointer shrink-0"
+                            >
+                              {submittingCommentId === post.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                          </form>
+                          {commentErrorByPost[post.id] && (
+                            <p
+                              role="alert"
+                              data-testid="comment-error-banner"
+                              className="text-[11px] font-medium text-red-600 dark:text-red-400 pl-10"
+                            >
+                              {commentErrorByPost[post.id]}
+                            </p>
+                          )}
+                        </div>
                       </div>
                     )}
                   </article>

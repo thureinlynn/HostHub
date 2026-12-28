@@ -16,12 +16,44 @@ import {
   where,
 } from 'firebase/firestore';
 import type { ForumGroup, GroupComment, GroupPost } from '../types/groups';
-import { auth, db, handleFirestoreError, OperationType } from './client';
+import { auth, db, firebaseConfig, handleFirestoreError, OperationType } from './client';
 
 function toIso(value: unknown): string {
   if (value instanceof Timestamp) return value.toDate().toISOString();
   if (typeof value === 'string' && value.trim()) return value;
   return new Date().toISOString();
+}
+
+export function formatGroupsFirestoreError(error: unknown, actionLabel: string): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  if (
+    code === 'permission-denied' ||
+    msg.includes('Missing or insufficient permissions') ||
+    msg.includes('permission-denied')
+  ) {
+    return `Could not ${actionLabel}: Firestore denied access on project "${firebaseConfig.projectId}" (database: "${firebaseConfig.firestoreDatabaseId}"). Please publish the latest firestore.rules in Firebase Console → Firestore Database → Rules.`;
+  }
+  if (code === 'unauthenticated' || msg.includes('Must be signed in')) {
+    return `Please sign in to ${actionLabel}.`;
+  }
+  if (code === 'unavailable' || msg.includes('the client is offline')) {
+    return `You appear to be offline. Please check your connection and try again.`;
+  }
+  return msg.replace(/^Firebase:\s*/i, '') || `Could not ${actionLabel}. Please try again.`;
+}
+
+function normalizeAuthorRole(role: string | undefined): 'user' | 'moderator' | 'admin' {
+  if (role === 'admin' || role === 'moderator') return role;
+  return 'user';
+}
+
+function normalizeAuthorName(name: string | undefined): string {
+  const trimmed = (name || '').trim();
+  return (trimmed || 'HostHub Member').slice(0, 80);
 }
 
 export async function fetchCustomGroupsFromFirestore(): Promise<ForumGroup[]> {
@@ -119,15 +151,16 @@ export async function fetchGroupPostsFromFirestore(
 export async function createGroupPostInFirestore(post: GroupPost): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Must be signed in to post.');
-  const path = `group_posts/${post.id}`;
+  const content = post.content.trim().slice(0, 3000);
+  if (!content) throw new Error('Please write something before posting.');
   const payload: Record<string, unknown> = {
     id: post.id,
     groupId: post.groupId,
     authorId: uid,
-    authorName: post.authorName.slice(0, 80),
-    authorAvatar: post.authorAvatar.slice(0, 600),
-    authorRole: post.authorRole === 'community' ? 'user' : post.authorRole,
-    content: post.content.slice(0, 3000),
+    authorName: normalizeAuthorName(post.authorName),
+    authorAvatar: (post.authorAvatar || '').slice(0, 600),
+    authorRole: normalizeAuthorRole(post.authorRole),
+    content,
     topic: post.topic,
     likedBy: [],
     commentCount: 0,
@@ -139,7 +172,7 @@ export async function createGroupPostInFirestore(post: GroupPost): Promise<void>
   try {
     await setDoc(doc(db, 'group_posts', post.id), payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    throw new Error(formatGroupsFirestoreError(error, 'publish post'));
   }
 }
 
@@ -207,18 +240,19 @@ export async function createGroupCommentInFirestore(
 ): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Must be signed in to comment.');
-  const path = `group_comments/${comment.id}`;
+  const content = comment.content.trim().slice(0, 1500);
+  if (!content) throw new Error('Please write a comment first.');
   try {
     await setDoc(doc(db, 'group_comments', comment.id), {
       id: comment.id,
       postId: comment.postId,
       groupId: comment.groupId,
-      parentCommentId: comment.parentCommentId,
+      parentCommentId: comment.parentCommentId ?? null,
       authorId: uid,
-      authorName: comment.authorName.slice(0, 80),
-      authorAvatar: comment.authorAvatar.slice(0, 600),
-      authorRole: comment.authorRole === 'community' ? 'user' : comment.authorRole,
-      content: comment.content.slice(0, 1500),
+      authorName: normalizeAuthorName(comment.authorName),
+      authorAvatar: (comment.authorAvatar || '').slice(0, 600),
+      authorRole: normalizeAuthorRole(comment.authorRole),
+      content,
       likedBy: [],
       createdAt: serverTimestamp(),
     });
@@ -228,7 +262,7 @@ export async function createGroupCommentInFirestore(
       }).catch(() => {});
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    throw new Error(formatGroupsFirestoreError(error, 'post comment'));
   }
 }
 
