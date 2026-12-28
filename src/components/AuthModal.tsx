@@ -1,11 +1,18 @@
-import { useState } from 'react';
-import { LogOut, Mail, ShieldCheck, SlidersHorizontal, UserCheck, X } from 'lucide-react';
-import type { LanguageCode } from '../data/i18n';
+import { useEffect, useState } from 'react';
 import {
-  buildDiceBearHumanAvatar,
-  buildGoogleDefaultAvatar,
-  isConsoleAuthorized,
-} from '../storage/authAdapter';
+  ArrowRight,
+  Eye,
+  EyeOff,
+  Lock,
+  LogOut,
+  Mail,
+  ShieldCheck,
+  SlidersHorizontal,
+  User,
+  X,
+} from 'lucide-react';
+import type { LanguageCode } from '../data/i18n';
+import { buildDiceBearHumanAvatar, isConsoleAuthorized } from '../storage/authAdapter';
 import type { UserAccount } from '../types/auth';
 import type { UserPointsSummary } from '../types/community';
 import { UserAvatar } from './UserAvatar';
@@ -33,6 +40,29 @@ interface AuthModalProps {
   onSignOut: () => void;
 }
 
+function GoogleIcon() {
+  return (
+    <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+      />
+    </svg>
+  );
+}
+
 export function AuthModal({
   isOpen,
   currentUser,
@@ -46,24 +76,40 @@ export function AuthModal({
   onGoogleSignIn,
   onSignOut,
 }: AuthModalProps) {
-  const [mode, setMode] = useState<'signin' | 'signup' | 'google'>('signin');
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [googleName, setGoogleName] = useState('');
-  const [googleEmail, setGoogleEmail] = useState('');
-  const [googlePhotoUrl, setGooglePhotoUrl] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   const isMm = language === 'mm';
   const hasConsoleAccess = isConsoleAuthorized(currentUser);
-  const liveDiceBearPreview = buildDiceBearHumanAvatar(email || displayName || 'hosthub-member');
-  const liveGooglePreview =
-    googlePhotoUrl.trim() && /^https?:\/\//i.test(googlePhotoUrl.trim())
-      ? googlePhotoUrl.trim()
-      : buildGoogleDefaultAvatar(googleEmail || 'member@gmail.com', googleName || 'Google User');
+  const liveAvatarPreview = buildDiceBearHumanAvatar(email || displayName || 'hosthub-member');
+
+  const handleInstantGoogle = () => {
+    setError('');
+    const result = onGoogleSignIn({
+      displayName: 'Google Member',
+      email: 'member@gmail.com',
+    });
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+    onClose();
+  };
 
   const handleSubmitEmail = (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,28 +127,14 @@ export function AuthModal({
     onClose();
   };
 
-  const handleSubmitGoogle = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    const result = onGoogleSignIn({
-      displayName: googleName,
-      email: googleEmail,
-      googlePhotoUrl: googlePhotoUrl.trim() || undefined,
-    });
-    if (result.error) {
-      setError(result.error);
-      return;
-    }
-    onClose();
-  };
-
-  const roleLabel =
-    currentUser?.isMasterAdmin
-      ? 'Master Admin'
-      : currentUser?.role === 'admin'
-        ? 'Admin'
-        : currentUser?.role === 'moderator'
-          ? 'Moderator'
+  const roleLabel = currentUser?.isMasterAdmin
+    ? 'Master Admin'
+    : currentUser?.role === 'admin'
+      ? 'Admin'
+      : currentUser?.role === 'moderator'
+        ? 'Moderator'
+        : isMm
+          ? 'အသုံးပြုသူ'
           : 'Community Member';
 
   return (
@@ -110,56 +142,42 @@ export function AuthModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/55 backdrop-blur-xs animate-snappy-enter"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-sm animate-snappy-enter"
     >
-      <div className="liquid-glass-strong rounded-2xl max-w-md w-full p-6 text-slate-900 dark:text-slate-100">
-        <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200/80 dark:border-slate-700/80">
-          <div>
-            <h2 id="auth-modal-title" className="font-display text-xl font-extrabold">
-              {currentUser
-                ? isMm
-                  ? 'အသုံးပြုသူ ပရိုဖိုင်'
-                  : 'Your Profile & Account'
-                : isMm
-                  ? 'အကောင့်ဝင်ရန် / ဖွင့်ရန်'
-                  : 'Sign In or Create Account'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {isMm
-                ? 'Firebase Auth ချိတ်ဆက်ရန် အသင့်ပြင်ဆင်ထားသော အကောင့်စနစ်'
-                : 'Ready for Firebase Auth · Sync favorites, reviews & permissions'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close account modal"
-            className="p-1.5 rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 btn-snappy cursor-pointer"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
-        </div>
+      <div className="relative w-full max-w-[400px] rounded-3xl bg-white/95 dark:bg-[#111b17]/95 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.28)] dark:shadow-[0_24px_64px_-16px_rgba(0,0,0,0.75)] p-6 sm:p-7 text-slate-900 dark:text-slate-100">
+        {/* Close Button */}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close account modal"
+          className="absolute right-4 top-4 h-9 w-9 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 btn-snappy cursor-pointer"
+        >
+          <X className="h-4.5 w-4.5" aria-hidden="true" />
+        </button>
 
         {currentUser ? (
-          <div className="mt-5 space-y-4">
-            <div className="flex items-center gap-4 p-4 rounded-2xl bg-slate-50/80 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80">
-              <UserAvatar
-                name={currentUser.displayName}
-                photoURL={currentUser.photoURL}
-                sizeClass="h-14 w-14"
-              />
-              <div className="min-w-0">
-                <p className="font-display text-base font-bold truncate">
-                  {currentUser.displayName}
-                </p>
-                <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
-                  {currentUser.email}
-                </p>
-                <p className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#048A4B] dark:text-emerald-400">
-                  <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{roleLabel}</span>
-                </p>
+          <div className="pt-2 space-y-5 text-center">
+            <div className="flex flex-col items-center">
+              <div className="p-1 rounded-full bg-gradient-to-tr from-[#048A4B] via-[#F5A623] to-[#DC2626]">
+                <UserAvatar
+                  name={currentUser.displayName}
+                  photoURL={currentUser.photoURL}
+                  sizeClass="h-18 w-18"
+                />
               </div>
+              <h2 id="auth-modal-title" className="mt-3 font-display text-xl font-extrabold tracking-tight">
+                {currentUser.displayName}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-full">
+                {currentUser.email}
+              </p>
+              <span className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-[11px] font-semibold text-[#048A4B] dark:text-emerald-400">
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                {roleLabel}
+              </span>
             </div>
 
             {hasConsoleAccess && (
@@ -170,36 +188,35 @@ export function AuthModal({
                   onClose();
                   onOpenAdminConsole();
                 }}
-                className="w-full h-11 rounded-xl bg-slate-900 dark:bg-emerald-600 hover:bg-[#048A4B] dark:hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-2 btn-snappy cursor-pointer shadow-xs"
+                className="w-full h-11 rounded-2xl bg-slate-900 dark:bg-emerald-600 hover:bg-[#048A4B] dark:hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-2 btn-snappy cursor-pointer"
               >
                 <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
                 <span>Open Admin Console</span>
               </button>
             )}
 
-            <div className="grid grid-cols-2 gap-3 text-center">
-              <div className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3.5 rounded-2xl bg-slate-100/80 dark:bg-slate-800/60">
                 <div className="text-lg font-extrabold font-display tabular-nums text-[#048A4B] dark:text-emerald-400">
-                  {pointsSummary.totalPoints} pts
+                  {pointsSummary.totalPoints}
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Lvl {pointsSummary.levelNumber} {pointsSummary.levelTitle_en}
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {isMm ? 'အမှတ်' : `Pts · Lvl ${pointsSummary.levelNumber}`}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70">
+              <div className="p-3.5 rounded-2xl bg-slate-100/80 dark:bg-slate-800/60">
                 <div className="text-lg font-extrabold font-display tabular-nums text-amber-600 dark:text-amber-400">
                   {savedCount}
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Saved Businesses
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  {isMm ? 'သိမ်းဆည်းထားမှု' : 'Saved'}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3 pt-2">
-              <span className="inline-flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                <ShieldCheck className="h-4 w-4 text-[#048A4B]" aria-hidden="true" />
-                {currentUser.provider === 'google' ? 'Google Profile Pic' : 'DiceBear Portrait'}
+            <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 dark:border-white/10">
+              <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                {currentUser.provider === 'google' ? 'Google photo' : 'Avatar portrait'}
               </span>
               <button
                 type="button"
@@ -207,208 +224,193 @@ export function AuthModal({
                   onSignOut();
                   onClose();
                 }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-semibold btn-snappy cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold btn-snappy cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{isMm ? 'အကောင့်ထွက်ရန်' : 'Sign Out'}</span>
+                <span>{isMm ? 'အကောင့်ထွက်ရန်' : 'Sign out'}</span>
               </button>
             </div>
           </div>
         ) : (
-          <div className="mt-5">
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signin');
-                  setError('');
-                }}
-                className={`py-2 rounded-lg btn-snappy cursor-pointer whitespace-nowrap ${
-                  mode === 'signin'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {isMm ? 'ဝင်မည်' : 'Email Sign In'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signup');
-                  setError('');
-                }}
-                className={`py-2 rounded-lg btn-snappy cursor-pointer whitespace-nowrap ${
-                  mode === 'signup'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {isMm ? 'အသစ်ဖွင့်' : 'Email Sign Up'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('google');
-                  setError('');
-                }}
-                className={`py-2 rounded-lg btn-snappy cursor-pointer whitespace-nowrap ${
-                  mode === 'google'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                Google
-              </button>
+          <div>
+            {/* Compact Centered Header */}
+            <div className="flex flex-col items-center text-center pt-1">
+              <img
+                src="/assets/aistudio/1798407812507_94463cb0.png"
+                alt="HostHub"
+                className="h-10 w-10 object-contain mb-3"
+                referrerPolicy="no-referrer"
+              />
+              <h2 id="auth-modal-title" className="font-display text-2xl font-extrabold tracking-tight">
+                {mode === 'signin'
+                  ? isMm
+                    ? 'ပြန်လည်ကြိုဆိုပါသည်'
+                    : 'Welcome back'
+                  : isMm
+                    ? 'အကောင့်အသစ် ဖွင့်ရန်'
+                    : 'Create your account'}
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {isMm
+                  ? 'အမြန်ဝင်ရောက်ပြီး သင့်စိတ်ကြိုက်နေရာများကို သိမ်းဆည်းပါ'
+                  : 'Save favorites, rate services, and sync across HostHub'}
+              </p>
             </div>
 
-            {mode === 'google' ? (
-              <form onSubmit={handleSubmitGoogle} className="mt-5 space-y-4">
-                <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80">
-                  <UserAvatar
-                    name={googleName || 'Google Member'}
-                    photoURL={liveGooglePreview}
-                    sizeClass="h-11 w-11"
-                  />
-                  <div className="text-xs text-slate-600 dark:text-slate-300">
-                    <p className="font-semibold text-slate-900 dark:text-white">
-                      Google Profile Sign-In
-                    </p>
-                    <p>Uses your Google profile image (auto-connects with Firebase Auth later).</p>
-                  </div>
-                </div>
+            {/* 1-Click Instant Google Sign-In (No form fields) */}
+            <button
+              type="button"
+              data-testid="auth-google-instant-btn"
+              onClick={handleInstantGoogle}
+              className="mt-6 w-full h-12 px-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800/90 text-slate-800 dark:text-white text-sm font-semibold flex items-center justify-center gap-3 shadow-2xs btn-snappy cursor-pointer"
+            >
+              <GoogleIcon />
+              <span>{isMm ? 'Google ဖြင့် ဆက်လက်လုပ်ဆောင်ရန်' : 'Continue with Google'}</span>
+            </button>
 
-                <div>
-                  <label htmlFor="google-name" className="block text-xs font-semibold mb-1">
-                    Full Name
+            {/* Minimal Divider */}
+            <div className="my-5 flex items-center gap-3">
+              <span className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                {isMm ? 'သို့မဟုတ်' : 'or'}
+              </span>
+              <span className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+            </div>
+
+            {/* Streamlined Email Form */}
+            <form onSubmit={handleSubmitEmail} className="space-y-3">
+              {mode === 'signup' && (
+                <div className="relative flex items-center">
+                  <User
+                    className="h-4 w-4 text-slate-400 absolute left-3.5 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <label htmlFor="auth-name" className="sr-only">
+                    Display Name
                   </label>
                   <input
-                    id="google-name"
+                    id="auth-name"
                     type="text"
                     required
-                    value={googleName}
-                    onChange={(e) => setGoogleName(e.target.value)}
-                    placeholder="e.g. Kyaw Min"
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:border-[#048A4B]"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder={isMm ? 'သင့်အမည်' : 'Your name'}
+                    className="w-full h-12 pl-10 pr-12 rounded-2xl bg-slate-100/85 dark:bg-slate-800/75 border border-transparent focus:border-[#048A4B] focus:bg-white dark:focus:bg-slate-900 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none transition-colors"
                   />
+                  <div className="absolute right-2.5" title="Auto-generated avatar">
+                    <UserAvatar
+                      name={displayName || 'New Member'}
+                      photoURL={liveAvatarPreview}
+                      sizeClass="h-7 w-7"
+                    />
+                  </div>
                 </div>
+              )}
 
-                <div>
-                  <label htmlFor="google-email" className="block text-xs font-semibold mb-1">
-                    Google Email
-                  </label>
-                  <input
-                    id="google-email"
-                    type="email"
-                    required
-                    value={googleEmail}
-                    onChange={(e) => setGoogleEmail(e.target.value)}
-                    placeholder="you@gmail.com"
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:border-[#048A4B]"
-                  />
-                </div>
+              <div className="relative flex items-center">
+                <Mail
+                  className="h-4 w-4 text-slate-400 absolute left-3.5 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <label htmlFor="auth-email" className="sr-only">
+                  Email Address
+                </label>
+                <input
+                  id="auth-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={isMm ? 'အီးမေးလ်လိပ်စာ' : 'Email address'}
+                  className="w-full h-12 pl-10 pr-4 rounded-2xl bg-slate-100/85 dark:bg-slate-800/75 border border-transparent focus:border-[#048A4B] focus:bg-white dark:focus:bg-slate-900 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none transition-colors"
+                />
+              </div>
 
-                <div>
-                  <label htmlFor="google-photo" className="block text-xs font-semibold mb-1">
-                    Google Profile Picture URL (Optional)
-                  </label>
-                  <input
-                    id="google-photo"
-                    type="url"
-                    value={googlePhotoUrl}
-                    onChange={(e) => setGooglePhotoUrl(e.target.value)}
-                    placeholder="https://lh3.googleusercontent.com/..."
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:border-[#048A4B]"
-                  />
-                </div>
-
-                {error && <p className="text-xs font-semibold text-[#DC2626]">{error}</p>}
-
+              <div className="relative flex items-center">
+                <Lock
+                  className="h-4 w-4 text-slate-400 absolute left-3.5 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <label htmlFor="auth-password" className="sr-only">
+                  Password
+                </label>
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={isMm ? 'စကားဝှက် (အနည်းဆုံး ၆ လုံး)' : 'Password (min 6 chars)'}
+                  className="w-full h-12 pl-10 pr-11 rounded-2xl bg-slate-100/85 dark:bg-slate-800/75 border border-transparent focus:border-[#048A4B] focus:bg-white dark:focus:bg-slate-900 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none transition-colors"
+                />
                 <button
-                  type="submit"
-                  className="w-full h-11 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 text-sm font-semibold flex items-center justify-center gap-2 btn-snappy cursor-pointer shadow-xs"
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
                 >
-                  <span>Continue with Google</span>
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
                 </button>
-              </form>
-            ) : (
-              <form onSubmit={handleSubmitEmail} className="mt-5 space-y-4">
-                {mode === 'signup' && (
-                  <>
-                    <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80">
-                      <UserAvatar
-                        name={displayName || 'New User'}
-                        photoURL={liveDiceBearPreview}
-                        sizeClass="h-11 w-11"
-                      />
-                      <div className="text-xs text-slate-600 dark:text-slate-300">
-                        <p className="font-semibold text-slate-900 dark:text-white">
-                          DiceBear Human Portrait
-                        </p>
-                        <p>Generated automatically from your email address.</p>
-                      </div>
-                    </div>
+              </div>
 
-                    <div>
-                      <label htmlFor="auth-name" className="block text-xs font-semibold mb-1">
-                        Display Name
-                      </label>
-                      <input
-                        id="auth-name"
-                        type="text"
-                        required
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder="e.g. Su Su"
-                        className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:border-[#048A4B]"
-                      />
-                    </div>
-                  </>
-                )}
+              {error && (
+                <p className="text-xs font-semibold text-[#DC2626] px-1">{error}</p>
+              )}
 
-                <div>
-                  <label htmlFor="auth-email" className="block text-xs font-semibold mb-1">
-                    Email Address
-                  </label>
-                  <input
-                    id="auth-email"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:border-[#048A4B]"
-                  />
-                </div>
+              <button
+                type="submit"
+                className="mt-1 w-full h-12 rounded-2xl bg-[#048A4B] hover:bg-[#036E3C] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-[0_8px_20px_-6px_rgba(4,138,75,0.45)] btn-snappy cursor-pointer"
+              >
+                <span>
+                  {mode === 'signup'
+                    ? isMm
+                      ? 'အကောင့်အသစ် ဖွင့်မည်'
+                      : 'Create Account with Email'
+                    : isMm
+                      ? 'အီးမေးလ်ဖြင့် ဝင်မည်'
+                      : 'Sign In with Email'}
+                </span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </form>
 
-                <div>
-                  <label htmlFor="auth-password" className="block text-xs font-semibold mb-1">
-                    Password (min 6 chars)
-                  </label>
-                  <input
-                    id="auth-password"
-                    type="password"
-                    required
-                    minLength={6}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••"
-                    className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:border-[#048A4B]"
-                  />
-                </div>
-
-                {error && <p className="text-xs font-semibold text-[#DC2626]">{error}</p>}
-
-                <button
-                  type="submit"
-                  className="w-full h-11 rounded-xl bg-[#048A4B] hover:bg-[#036E3C] text-white text-sm font-semibold flex items-center justify-center gap-2 btn-snappy cursor-pointer shadow-xs"
-                >
-                  <Mail className="h-4 w-4" aria-hidden="true" />
-                  <span>
-                    {mode === 'signup' ? 'Create Account with Email' : 'Sign In with Email'}
-                  </span>
-                </button>
-              </form>
-            )}
+            {/* Clean Footer Mode Toggle */}
+            <p className="mt-5 text-center text-xs text-slate-500 dark:text-slate-400">
+              {mode === 'signin' ? (
+                <>
+                  {isMm ? 'အကောင့်မရှိသေးဘူးလား?' : 'New to HostHub?'}{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('signup');
+                      setError('');
+                    }}
+                    className="font-semibold text-[#048A4B] dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    {isMm ? 'အကောင့်ဖွင့်ရန်' : 'Create account'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  {isMm ? 'အကောင့်ရှိပြီးသားလား?' : 'Already have an account?'}{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('signin');
+                      setError('');
+                    }}
+                    className="font-semibold text-[#048A4B] dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    {isMm ? 'အကောင့်ဝင်ရန်' : 'Sign in'}
+                  </button>
+                </>
+              )}
+            </p>
           </div>
         )}
       </div>
