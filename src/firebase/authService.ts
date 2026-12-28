@@ -34,7 +34,17 @@ import {
   OperationType,
 } from './client';
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'lethweifight@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAILS = [
+  'lethweifight@gmail.com',
+  'thureinlynn.mm@gmail.com',
+] as const;
+
+export const BOOTSTRAPPED_ADMIN_EMAIL = BOOTSTRAPPED_ADMIN_EMAILS[0];
+
+export function isBootstrappedAdminEmail(email: string | null | undefined): boolean {
+  const normalized = (email || '').trim().toLowerCase();
+  return (BOOTSTRAPPED_ADMIN_EMAILS as readonly string[]).includes(normalized);
+}
 
 function timestampToIso(value: unknown): string {
   if (value instanceof Timestamp) {
@@ -152,8 +162,7 @@ function buildFallbackUserAccount(firebaseUser: FirebaseUser): UserAccount {
       ? firebaseUser.photoURL
       : buildDiceBearHumanAvatar(email || firebaseUser.uid)
   ).slice(0, 600);
-  const isBootstrapped =
-    firebaseUser.emailVerified && email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+  const isBootstrapped = firebaseUser.emailVerified && isBootstrappedAdminEmail(email);
 
   return {
     uid: firebaseUser.uid,
