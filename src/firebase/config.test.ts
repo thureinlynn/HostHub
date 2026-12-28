@@ -55,3 +55,46 @@ test('resolveFirebaseConfig respects explicit authDomain, storageBucket, and nam
   assert.equal(resolved.messagingSenderId, '555');
   assert.equal(resolved.firestoreDatabaseId, 'custom-db');
 });
+
+test('resolveFirebaseConfig strips accidental KEY= prefixes and wrapping quotes from env values', () => {
+  const resolved = resolveFirebaseConfig(
+    {
+      VITE_FIREBASE_API_KEY: 'VITE_FIREBASE_API_KEY="AIzaSyTestKey123"',
+      VITE_FIREBASE_PROJECT_ID: 'VITE_FIREBASE_PROJECT_ID=hosthub-d6c1a',
+      VITE_FIREBASE_APP_ID: "'VITE_FIREBASE_APP_ID=1:999:web:xyz'",
+      VITE_FIREBASE_AUTH_DOMAIN: 'VITE_FIREBASE_AUTH_DOMAIN=hosthub-d6c1a.firebaseapp.com',
+      VITE_FIREBASE_DATABASE_ID: 'VITE_FIREBASE_DATABASE_ID="(default)"',
+    },
+    FALLBACK,
+  );
+
+  assert.equal(resolved.apiKey, 'AIzaSyTestKey123');
+  assert.equal(resolved.projectId, 'hosthub-d6c1a');
+  assert.equal(resolved.appId, '1:999:web:xyz');
+  assert.equal(resolved.authDomain, 'hosthub-d6c1a.firebaseapp.com');
+  assert.equal(resolved.firestoreDatabaseId, '(default)');
+});
+
+test('resolveFirebaseConfig normalizes bare default or projectId databaseId to (default)', () => {
+  const withProjectIdAsDb = resolveFirebaseConfig(
+    {
+      VITE_FIREBASE_API_KEY: 'AIzaSyKey',
+      VITE_FIREBASE_PROJECT_ID: 'hosthub-d6c1a',
+      VITE_FIREBASE_APP_ID: '1:999:web:xyz',
+      VITE_FIREBASE_DATABASE_ID: 'hosthub-d6c1a',
+    },
+    FALLBACK,
+  );
+  assert.equal(withProjectIdAsDb.firestoreDatabaseId, '(default)');
+
+  const withBareDefault = resolveFirebaseConfig(
+    {
+      VITE_FIREBASE_API_KEY: 'AIzaSyKey',
+      VITE_FIREBASE_PROJECT_ID: 'hosthub-d6c1a',
+      VITE_FIREBASE_APP_ID: '1:999:web:xyz',
+      VITE_FIREBASE_DATABASE_ID: 'default',
+    },
+    FALLBACK,
+  );
+  assert.equal(withBareDefault.firestoreDatabaseId, '(default)');
+});

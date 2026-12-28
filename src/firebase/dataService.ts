@@ -19,7 +19,7 @@ import type { SavedFavorite } from '../types/auth';
 import type { PointEvent, Review, SuggestedEdit } from '../types/community';
 import type { Listing } from '../types/listing';
 import type { StateDataRequest } from '../types/state';
-import { auth, db, handleFirestoreError, OperationType } from './client';
+import { auth, db, firebaseConfig, handleFirestoreError, OperationType } from './client';
 
 function toIso(value: unknown): string {
   if (value instanceof Timestamp) return value.toDate().toISOString();
@@ -168,6 +168,13 @@ export async function fetchPublicReviews(): Promise<Review[]> {
       };
     });
   } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+      console.warn(
+        `Public reviews sync skipped on "${firebaseConfig.projectId}" (publish firestore.rules in Firebase Console).`,
+      );
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -219,6 +226,13 @@ export async function fetchPublicCustomListings(): Promise<Listing[]> {
     const snap = await getDocs(query(collection(db, 'custom_listings'), limit(200)));
     return snap.docs.map((d) => d.data() as Listing);
   } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+      console.warn(
+        `Public listings sync skipped on "${firebaseConfig.projectId}" (publish firestore.rules in Firebase Console).`,
+      );
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }

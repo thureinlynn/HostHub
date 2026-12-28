@@ -89,13 +89,19 @@ export function formatFirebaseAuthError(error: unknown): string {
       return 'Too many attempts. Please wait a moment and try again.';
     case 'auth/network-request-failed':
       return 'Network error. Please check your internet connection and try again.';
+    case 'auth/invalid-api-key':
+    case 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
+      return `Firebase API key for project "${firebaseConfig.projectId}" is invalid or restricted. Check VITE_FIREBASE_API_KEY (ensure no extra prefix or quotes).`;
     default: {
       if (error instanceof Error && error.message) {
+        if (error.message.includes('api-key-not-valid')) {
+          return `Firebase API key for project "${firebaseConfig.projectId}" is invalid or restricted. Check VITE_FIREBASE_API_KEY (ensure no extra prefix or quotes).`;
+        }
         if (
           error.message.includes('Missing or insufficient permissions') ||
           error.message.includes('permission-denied')
         ) {
-          return `Signed in with Google, but Firestore denied access on project "${firebaseConfig.projectId}" (database: "${firebaseConfig.firestoreDatabaseId}"). Publish the latest firestore.rules in Firebase Console → Firestore Database → Rules.`;
+          return `Firestore denied access on project "${firebaseConfig.projectId}" (database: "${firebaseConfig.firestoreDatabaseId}"). Publish the latest firestore.rules in Firebase Console → Firestore Database → Rules.`;
         }
         return error.message.replace(/^Firebase:\s*/i, '');
       }
@@ -391,19 +397,32 @@ export async function createStaffAccountInFirebase(input: {
     return { user: null, error: 'Temporary password must be at least 6 characters.' };
   }
 
+  if (!auth.currentUser) {
+    return { user: null, error: 'Please sign in as an admin before creating a staff account.' };
+  }
+  if (!auth.currentUser.emailVerified) {
+    return {
+      user: null,
+      error: 'Please verify your admin email first (or sign in with Google) so Firestore allows creating staff accounts.',
+    };
+  }
+
   // Use an isolated secondary Firebase app so creating a staff account does not
   // sign out the currently logged-in admin.
   const secondaryName = `hosthub-staff-${Date.now()}`;
   const secondaryApp = initializeApp(firebaseConfig, secondaryName);
+  let step: 'auth' | 'profile_create' | 'role_promote' = 'auth';
   try {
     const secondaryAuth = getAuth(secondaryApp);
     const secondaryDb = getConfiguredFirestore(secondaryApp);
     const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
     const photoURL = buildDiceBearHumanAvatar(email);
     await updateProfile(cred.user, { displayName: displayName.slice(0, 80), photoURL });
+    await cred.user.getIdToken(true);
     const newUid = cred.user.uid;
 
     // 1. Create the new user's profile as themselves (role: 'user') so isOwner() passes.
+    step = 'profile_create';
     await setDoc(doc(secondaryDb, 'users', newUid), {
       uid: newUid,
       email,
@@ -418,6 +437,7 @@ export async function createStaffAccountInFirebase(input: {
     await firebaseSignOut(secondaryAuth);
 
     // 2. Promote role using the currently logged-in primary admin session (isAdmin() passes).
+    step = 'role_promote';
     await updateDoc(doc(db, 'users', newUid), {
       role: input.role,
       updatedAt: serverTimestamp(),
@@ -435,6 +455,16 @@ export async function createStaffAccountInFirebase(input: {
       },
     };
   } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      const action =
+        step === 'role_promote'
+          ? `promote account to "${input.role}"`
+          : 'save new user profile';
+      return {
+        user: null,
+        error: `Firestore denied permission to ${action} on project "${firebaseConfig.projectId}" (database: "${firebaseConfig.firestoreDatabaseId}"). Publish the latest firestore.rules in Firebase Console → Firestore Database → Rules.`,
+      };
+    }
     return { user: null, error: formatFirebaseAuthError(error) };
   } finally {
     await deleteApp(secondaryApp).catch(() => {});
