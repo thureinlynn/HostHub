@@ -200,3 +200,31 @@ test('saved business category rename, delete, note updates, and state activation
   assert.deepEqual(deactivated, []);
 });
 
+test('updateCustomListing updates an existing user-created business page in place', () => {
+  const repo = new LocalStorageRepository(createMemoryStorage());
+  const created = normalizeListingInput(
+    {
+      id: 'user-page-1',
+      name_en: 'Yangon Bakery',
+      category: 'food',
+      state: 'NY',
+      city: 'Queens',
+      createdBy: 'user-123',
+    },
+    'NY',
+  ).listing!;
+
+  repo.addListings([created], []);
+  assert.equal(repo.getCustomListings().length, 1);
+
+  const updated = {
+    ...created,
+    name_en: 'Yangon Bakery & Tea',
+    phone: '(718) 555-0199',
+  };
+  const next = repo.updateCustomListing(updated);
+  assert.equal(next.length, 1);
+  assert.equal(next[0].name_en, 'Yangon Bakery & Tea');
+  assert.equal(next[0].phone, '(718) 555-0199');
+  assert.equal(next[0].createdBy, 'user-123');
+});

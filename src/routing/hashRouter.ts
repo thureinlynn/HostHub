@@ -1,8 +1,9 @@
 export type AppRoute =
   | { view: 'directory' }
+  | { view: 'pages' }
   | { view: 'groups'; groupId?: string }
   | { view: 'saved' }
-  | { view: 'states' }
+  | { view: 'profile' }
   | { view: 'settings' }
   | { view: 'admin' }
   | { view: 'detail'; slug: string };
@@ -11,6 +12,14 @@ export function parseHashRoute(hash: string): AppRoute {
   const cleaned = hash.replace(/^#/, '').trim();
   if (!cleaned || cleaned === '/') {
     return { view: 'directory' };
+  }
+
+  if (cleaned === '/pages' || cleaned === 'pages') {
+    return { view: 'pages' };
+  }
+
+  if (cleaned === '/profile' || cleaned === 'profile') {
+    return { view: 'profile' };
   }
 
   const groupMatch = cleaned.match(/^\/?groups\/([^/?#]+)/i);
@@ -23,15 +32,6 @@ export function parseHashRoute(hash: string): AppRoute {
 
   if (cleaned === '/saved' || cleaned === 'saved') {
     return { view: 'saved' };
-  }
-
-  if (
-    cleaned === '/states' ||
-    cleaned === 'states' ||
-    cleaned === '/regions' ||
-    cleaned === 'regions'
-  ) {
-    return { view: 'states' };
   }
 
   if (cleaned === '/settings' || cleaned === 'settings') {

@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
-  Check,
   Clock,
+  FileText,
+  Flame,
   Image as ImageIcon,
   Loader2,
   MessageCircle,
   Plus,
   Send,
-  Share2,
   ShieldCheck,
   ThumbsUp,
   Trash2,
@@ -22,14 +22,16 @@ import type {
   GroupComment,
   GroupIconId,
   GroupPost,
+  GroupPostSort,
   PostTopicTag,
 } from '../types/groups';
 import {
   buildCommentTree,
   formatPostDateTime,
   formatRelativeTime,
-  paginatePosts,
   sanitizeGroupImageUrl,
+  slicePaginatedPosts,
+  sortAndFilterGroupPosts,
 } from '../utils/groupsForum';
 import { CreateGroupModal } from './CreateGroupModal';
 import { GROUP_COLOR_CLASSES, GroupIcon } from './GroupIcon';
@@ -178,8 +180,10 @@ export function GroupsView({
   const [replyError, setReplyError] = useState('');
   const [submittingCommentId, setSubmittingCommentId] = useState<string | null>(null);
 
-  // Share feedback
-  const [copiedPostId, setCopiedPostId] = useState<string | null>(null);
+  // Feed sort & filters (default 'active' bumps posts when new comments/replies arrive)
+  const [sortBy, setSortBy] = useState<GroupPostSort>('active');
+  const [topicFilter, setTopicFilter] = useState<PostTopicTag | 'all'>('all');
+  const [myPostsOnly, setMyPostsOnly] = useState(false);
 
   // Scroll-to-load older posts pagination
   const [visibleCount, setVisibleCount] = useState(POSTS_PAGE_SIZE);
@@ -187,6 +191,13 @@ export function GroupsView({
   const [showScrollTop, setShowScrollTop] = useState(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const loadTimerRef = useRef<number | null>(null);
+
+  // Reset My Posts view if user signs out
+  useEffect(() => {
+    if (!currentUser && myPostsOnly) {
+      setMyPostsOnly(false);
+    }
+  }, [currentUser, myPostsOnly]);
 
   // Reset pagination & expand first post when switching groups
   useEffect(() => {
@@ -209,6 +220,11 @@ export function GroupsView({
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
+  const groupById = useMemo(
+    () => new Map(groups.map((g) => [g.id, g])),
+    [groups],
+  );
 
   const groupPosts = useMemo(
     () => (activeGroup ? posts.filter((p) => p.groupId === activeGroup.id) : []),
@@ -233,9 +249,20 @@ export function GroupsView({
     return map;
   }, [comments]);
 
+  const sortedFilteredPosts = useMemo(() => {
+    const sourcePosts = myPostsOnly && currentUser ? posts : groupPosts;
+    return sortAndFilterGroupPosts({
+      posts: sourcePosts,
+      comments,
+      sortBy,
+      topicFilter,
+      authorIdFilter: myPostsOnly && currentUser ? currentUser.uid : null,
+    });
+  }, [myPostsOnly, currentUser, posts, groupPosts, comments, sortBy, topicFilter]);
+
   const { items: visiblePosts, hasMore, remaining } = useMemo(
-    () => paginatePosts(groupPosts, visibleCount),
-    [groupPosts, visibleCount],
+    () => slicePaginatedPosts(sortedFilteredPosts, visibleCount),
+    [sortedFilteredPosts, visibleCount],
   );
 
   // Auto-expand the first post's comments so new visitors immediately see reply threads
@@ -391,48 +418,60 @@ export function GroupsView({
     }
   };
 
-  const handleCopyLink = async (post: GroupPost) => {
-    const url = `${window.location.origin}/#/groups/${encodeURIComponent(post.groupId)}`;
-    try {
-      await navigator.clipboard.writeText(url);
-    } catch {
-      // Clipboard optional in sandboxed iframes
-    }
-    setCopiedPostId(post.id);
-    window.setTimeout(() => setCopiedPostId(null), 1800);
-  };
-
   if (!activeGroup) return null;
   const colorSet = GROUP_COLOR_CLASSES[activeGroup.color] ?? GROUP_COLOR_CLASSES.emerald;
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-28 md:pb-12">
-      <div className="flex flex-col lg:grid lg:grid-cols-[290px_minmax(0,1fr)] gap-6 items-start">
+      <div className="flex flex-col lg:grid lg:grid-cols-[300px_minmax(0,1fr)] gap-6 items-start">
         {/* Left Sidebar: Groups Directory */}
         <aside
           aria-label="Community Groups"
           className="w-full lg:sticky lg:top-20 space-y-3"
         >
           <div className="flex items-center justify-between gap-2 px-1">
-            <div>
+            <div className="min-w-0">
               <h1 className="font-display text-xl font-extrabold text-slate-900 dark:text-white leading-tight">
                 {isMm ? 'အဖွဲ့များ' : 'Groups'}
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {isMm ? 'မြန်မာလူမှုဖိုရမ်' : 'Community Forum'}
               </p>
             </div>
-            {isAdmin && (
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                data-testid="create-group-btn"
-                onClick={() => setCreateGroupOpen(true)}
-                className="h-9 px-3 rounded-xl bg-[#048A4B] hover:bg-[#036E3C] text-white text-xs font-semibold inline-flex items-center gap-1.5 btn-snappy cursor-pointer shrink-0"
+                data-testid="my-posts-btn"
+                aria-pressed={myPostsOnly}
+                onClick={() => {
+                  if (!currentUser) {
+                    onOpenAuthModal();
+                    return;
+                  }
+                  setMyPostsOnly((prev) => !prev);
+                  setVisibleCount(POSTS_PAGE_SIZE);
+                }}
+                className={`h-9 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 btn-snappy whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  myPostsOnly
+                    ? 'bg-[#048A4B]/12 border-[#048A4B] text-[#048A4B] dark:text-emerald-400'
+                    : 'bg-white dark:bg-[#121C18] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#048A4B] hover:text-[#048A4B]'
+                }`}
               >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{isMm ? 'အဖွဲ့သစ်' : 'New'}</span>
+                <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{isMm ? 'ကျွန်တော့်ပို့စ်' : 'My Posts'}</span>
               </button>
-            )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  data-testid="create-group-btn"
+                  onClick={() => setCreateGroupOpen(true)}
+                  className="h-9 px-3 rounded-xl bg-[#048A4B] hover:bg-[#036E3C] text-white text-xs font-semibold inline-flex items-center gap-1.5 btn-snappy whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{isMm ? 'အဖွဲ့သစ်' : 'New'}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div
@@ -440,7 +479,7 @@ export function GroupsView({
             className="flex lg:flex-col gap-2 overflow-x-auto lg:overflow-visible pb-2 lg:pb-0 -mx-1 px-1"
           >
             {groups.map((group) => {
-              const selected = group.id === activeGroup.id;
+              const selected = !myPostsOnly && group.id === activeGroup.id;
               const c = GROUP_COLOR_CLASSES[group.color] ?? GROUP_COLOR_CLASSES.emerald;
               const count = postCountByGroup.get(group.id) ?? 0;
               return (
@@ -448,7 +487,10 @@ export function GroupsView({
                   <button
                     type="button"
                     data-testid={`group-tab-${group.id}`}
-                    onClick={() => onSelectGroup(group.id)}
+                    onClick={() => {
+                      setMyPostsOnly(false);
+                      onSelectGroup(group.id);
+                    }}
                     className={`w-auto min-w-[172px] lg:w-full text-left px-3 py-2.5 rounded-2xl border flex items-center gap-2.5 lg:gap-3 transition-all cursor-pointer ${
                       selected
                         ? 'bg-white dark:bg-[#121C18] border-[#048A4B] shadow-sm'
@@ -622,19 +664,162 @@ export function GroupsView({
             </div>
           </form>
 
+          {/* Post Sort & Topic Filter Bar */}
+          <div
+            data-testid="group-post-toolbar"
+            className="rounded-2xl bg-white dark:bg-[#121C18] border border-slate-200/80 dark:border-white/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
+          >
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900/70">
+              {(
+                [
+                  {
+                    id: 'active' as GroupPostSort,
+                    labelEn: 'Recent Activity',
+                    labelMm: 'လှုပ်ရှားမှုအသစ်',
+                    icon: Flame,
+                    testId: 'sort-active-btn',
+                  },
+                  {
+                    id: 'latest' as GroupPostSort,
+                    labelEn: 'Latest Posts',
+                    labelMm: 'နောက်ဆုံးပို့စ်',
+                    icon: Clock,
+                    testId: 'sort-latest-btn',
+                  },
+                  {
+                    id: 'most_commented' as GroupPostSort,
+                    labelEn: 'Most Engaged',
+                    labelMm: 'မှတ်ချက်အများဆုံး',
+                    icon: MessageCircle,
+                    testId: 'sort-engaged-btn',
+                  },
+                  {
+                    id: 'most_liked' as GroupPostSort,
+                    labelEn: 'Most Liked',
+                    labelMm: 'နှစ်သက်မှုအများဆုံး',
+                    icon: ThumbsUp,
+                    testId: 'sort-liked-btn',
+                  },
+                ] as const
+              ).map((option) => {
+                const Icon = option.icon;
+                const active = sortBy === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    data-testid={option.testId}
+                    aria-pressed={active}
+                    onClick={() => {
+                      setSortBy(option.id);
+                      setVisibleCount(POSTS_PAGE_SIZE);
+                    }}
+                    className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-white dark:bg-[#17231E] text-[#048A4B] dark:text-emerald-400 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{isMm ? option.labelMm : option.labelEn}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2 ml-auto">
+              <select
+                aria-label={isMm ? 'အကြောင်းအရာ စစ်ထုတ်ရန်' : 'Filter posts by topic'}
+                data-testid="group-topic-filter"
+                value={topicFilter}
+                onChange={(e) => {
+                  setTopicFilter(e.target.value as PostTopicTag | 'all');
+                  setVisibleCount(POSTS_PAGE_SIZE);
+                }}
+                className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                <option value="all">{isMm ? 'အကြောင်းအရာအားလုံး' : 'All Topics'}</option>
+                {(Object.keys(TOPIC_META) as PostTopicTag[]).map((tag) => (
+                  <option key={tag} value={tag}>
+                    {isMm ? TOPIC_META[tag].labelMm : TOPIC_META[tag].labelEn}
+                  </option>
+                ))}
+              </select>
+              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                {sortedFilteredPosts.length}{' '}
+                {sortedFilteredPosts.length === 1 ? 'post' : 'posts'}
+              </span>
+            </div>
+          </div>
+
+          {myPostsOnly && currentUser && (
+            <div
+              data-testid="my-posts-banner"
+              className="rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 px-4 py-3 flex items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 dark:text-white">
+                  {isMm ? 'သင်တင်ထားသော အဖွဲ့ပို့စ်များ' : 'My Group Posts'}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  {isMm
+                    ? `အဖွဲ့အားလုံးတွင် သင်တင်ထားသော ပို့စ် ${sortedFilteredPosts.length} ခု`
+                    : `Showing ${sortedFilteredPosts.length} ${sortedFilteredPosts.length === 1 ? 'post' : 'posts'} you created across groups`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMyPostsOnly(false)}
+                className="h-8 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#048A4B] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isMm ? 'အဖွဲ့သို့ ပြန်သွားရန်' : 'Back to group'}
+              </button>
+            </div>
+          )}
+
           {/* Feed Posts */}
           <div data-testid="groups-feed" className="space-y-4">
             {visiblePosts.length === 0 ? (
-              <div className="rounded-2xl bg-white dark:bg-[#121C18] border border-slate-200/80 dark:border-white/10 p-10 text-center space-y-2">
+              <div className="rounded-2xl bg-white dark:bg-[#121C18] border border-slate-200/80 dark:border-white/10 p-10 text-center space-y-2.5">
                 <MessageCircle className="h-8 w-8 mx-auto text-slate-300 dark:text-slate-600" aria-hidden="true" />
                 <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                  {isMm ? 'ပို့စ်မရှိသေးပါ' : 'No posts in this group yet'}
+                  {myPostsOnly
+                    ? isMm
+                      ? 'သင်တင်ထားသော ပို့စ်မရှိသေးပါ'
+                      : "You haven't posted in groups yet"
+                    : topicFilter !== 'all'
+                      ? isMm
+                        ? 'ရွေးချယ်ထားသော အကြောင်းအရာအတွက် ပို့စ်မရှိပါ'
+                        : 'No posts match this topic filter'
+                      : isMm
+                        ? 'ပို့စ်မရှိသေးပါ'
+                        : 'No posts in this group yet'}
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {isMm
-                    ? 'ပထမဆုံး မေးခွန်း သို့မဟုတ် ဆွေးနွေးမှု စတင်လိုက်ပါ!'
-                    : 'Be the first to start a conversation here!'}
+                  {myPostsOnly
+                    ? isMm
+                      ? 'အပေါ်ရှိ စာရေးကွက်မှ ပထမဆုံး ပို့စ်တင်ကြည့်ပါ။'
+                      : 'Share a question or tip above to see your posts listed here.'
+                    : topicFilter !== 'all'
+                      ? isMm
+                        ? 'အခြားအကြောင်းအရာများ ကြည့်ရှုရန် စစ်ထုတ်မှုကို ပြန်လည်သတ်မှတ်ပါ။'
+                        : 'Clear the topic filter to view all posts in this group.'
+                      : isMm
+                        ? 'ပထမဆုံး မေးခွန်း သို့မဟုတ် ဆွေးနွေးမှု စတင်လိုက်ပါ!'
+                        : 'Be the first to start a conversation here!'}
                 </p>
+                {(myPostsOnly || topicFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMyPostsOnly(false);
+                      setTopicFilter('all');
+                    }}
+                    className="mt-1 h-8 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#048A4B] cursor-pointer"
+                  >
+                    {isMm ? 'အားလုံးပြန်ပြရန်' : 'Show all posts'}
+                  </button>
+                )}
               </div>
             ) : (
               visiblePosts.map((post) => {
@@ -647,6 +832,7 @@ export function GroupsView({
                   (currentUser!.uid === post.authorId || isStaff) &&
                   !post.isStarter;
                 const topicInfo = TOPIC_META[post.topic] ?? TOPIC_META.discussion;
+                const postGroup = groupById.get(post.groupId);
 
                 return (
                   <article
@@ -684,6 +870,21 @@ export function GroupsView({
                             </time>
                             <span className="opacity-60">·</span>
                             <span>{formatRelativeTime(post.createdAt)}</span>
+                            {myPostsOnly && postGroup && (
+                              <>
+                                <span className="opacity-60">·</span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setMyPostsOnly(false);
+                                    onSelectGroup(postGroup.id);
+                                  }}
+                                  className="font-semibold text-[#048A4B] dark:text-emerald-400 hover:underline cursor-pointer"
+                                >
+                                  {isMm ? postGroup.nameMm : postGroup.nameEn}
+                                </button>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -734,8 +935,8 @@ export function GroupsView({
                       </button>
                     </div>
 
-                    {/* Facebook-style Action Bar */}
-                    <div className="px-2 py-1 border-t border-slate-100 dark:border-white/5 grid grid-cols-3 gap-1">
+                    {/* Facebook-style Action Bar (Like & Comment only) */}
+                    <div className="px-2 py-1 border-t border-slate-100 dark:border-white/5 grid grid-cols-2 gap-1">
                       <button
                         type="button"
                         onClick={() =>
@@ -761,24 +962,6 @@ export function GroupsView({
                       >
                         <MessageCircle className="h-4 w-4" aria-hidden="true" />
                         <span>{isMm ? 'မှတ်ချက်' : 'Comment'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleCopyLink(post)}
-                        className="h-9 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5 inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        {copiedPostId === post.id ? (
-                          <>
-                            <Check className="h-4 w-4 text-[#048A4B]" aria-hidden="true" />
-                            <span className="text-[#048A4B]">{isMm ? 'ကူးပြီး' : 'Copied'}</span>
-                          </>
-                        ) : (
-                          <>
-                            <Share2 className="h-4 w-4" aria-hidden="true" />
-                            <span>{isMm ? 'မျှဝေ' : 'Share'}</span>
-                          </>
-                        )}
                       </button>
                     </div>
 
@@ -1100,7 +1283,7 @@ export function GroupsView({
                   </button>
                 )
               ) : (
-                groupPosts.length > 0 && (
+                sortedFilteredPosts.length > 0 && (
                   <p className="text-xs text-slate-400 dark:text-slate-500">
                     {isMm
                       ? 'ပို့စ်အဟောင်းများ အားလုံး ပြသပြီးပါပြီ။'

@@ -9,6 +9,7 @@ import {
   makeGroupSlugId,
   paginatePosts,
   sanitizeGroupImageUrl,
+  sortAndFilterGroupPosts,
 } from './groupsForum';
 
 test('formatPostDateTime returns readable date and time', () => {
@@ -111,6 +112,117 @@ test('paginatePosts returns newest posts first and tracks remaining older posts'
   assert.equal(page2.remaining, 0);
 });
 
+test('sortAndFilterGroupPosts bumps commented posts to top by default and supports sort/topic/my-posts filters', () => {
+  const posts: GroupPost[] = [
+    {
+      id: 'p-oldest-bumped',
+      groupId: 'general',
+      authorId: 'u-me',
+      authorName: 'Me',
+      authorAvatar: '',
+      authorRole: 'user',
+      content: 'Old post bumped by reply',
+      topic: 'question',
+      likedBy: ['u2'],
+      commentCount: 1,
+      createdAt: '2026-12-20T10:00:00.000Z',
+    },
+    {
+      id: 'p-mid-engaged',
+      groupId: 'general',
+      authorId: 'u-2',
+      authorName: 'Alex',
+      authorAvatar: '',
+      authorRole: 'user',
+      content: 'Most discussed & liked post',
+      topic: 'recommendation',
+      likedBy: ['u-me', 'u-3', 'u-4'],
+      commentCount: 3,
+      createdAt: '2026-12-25T10:00:00.000Z',
+    },
+    {
+      id: 'p-newest',
+      groupId: 'general',
+      authorId: 'u-me',
+      authorName: 'Me',
+      authorAvatar: '',
+      authorRole: 'user',
+      content: 'Brand new post without comments',
+      topic: 'discussion',
+      likedBy: [],
+      commentCount: 0,
+      createdAt: '2026-12-27T10:00:00.000Z',
+    },
+  ];
+  const comments: GroupComment[] = [
+    {
+      id: 'c-late',
+      postId: 'p-oldest-bumped',
+      groupId: 'general',
+      parentCommentId: null,
+      authorId: 'u-2',
+      authorName: 'Alex',
+      authorAvatar: '',
+      authorRole: 'user',
+      content: 'New reply bumps old post!',
+      likedBy: [],
+      createdAt: '2026-12-28T09:00:00.000Z',
+    },
+    {
+      id: 'c-early-1',
+      postId: 'p-mid-engaged',
+      groupId: 'general',
+      parentCommentId: null,
+      authorId: 'u-me',
+      authorName: 'Me',
+      authorAvatar: '',
+      authorRole: 'user',
+      content: 'Nice!',
+      likedBy: [],
+      createdAt: '2026-12-25T11:00:00.000Z',
+    },
+  ];
+
+  // Default ('active') puts p-oldest-bumped first because of c-late comment
+  assert.deepEqual(
+    sortAndFilterGroupPosts({ posts, comments }).map((p) => p.id),
+    ['p-oldest-bumped', 'p-newest', 'p-mid-engaged'],
+  );
+
+  // 'latest' ignores comments and uses post.createdAt
+  assert.deepEqual(
+    sortAndFilterGroupPosts({ posts, comments, sortBy: 'latest' }).map((p) => p.id),
+    ['p-newest', 'p-mid-engaged', 'p-oldest-bumped'],
+  );
+
+  // 'most_commented' orders by comment count descending
+  assert.deepEqual(
+    sortAndFilterGroupPosts({ posts, comments, sortBy: 'most_commented' }).map((p) => p.id),
+    ['p-mid-engaged', 'p-oldest-bumped', 'p-newest'],
+  );
+
+  // 'most_liked' orders by likes descending
+  assert.deepEqual(
+    sortAndFilterGroupPosts({ posts, comments, sortBy: 'most_liked' }).map((p) => p.id),
+    ['p-mid-engaged', 'p-oldest-bumped', 'p-newest'],
+  );
+
+  // Author filter ('My Posts') + topic filter
+  assert.deepEqual(
+    sortAndFilterGroupPosts({ posts, comments, authorIdFilter: 'u-me' }).map((p) => p.id),
+    ['p-oldest-bumped', 'p-newest'],
+  );
+  assert.deepEqual(
+    sortAndFilterGroupPosts({
+      posts,
+      comments,
+      authorIdFilter: 'u-me',
+      topicFilter: 'question',
+    }).map((p) => p.id),
+    ['p-oldest-bumped'],
+  );
+});
+
 test('sanitizeGroupImageUrl permits only https URLs', () => {
   assert.equal(
     sanitizeGroupImageUrl('https://example.com/photo.jpg'),
@@ -127,7 +239,7 @@ test('makeGroupSlugId creates Firestore-safe alphanumeric IDs', () => {
   assert.ok(id.startsWith('nyc-moms-parents-'));
 });
 
-test('buildGroupNotifications prioritizes comments on current user posts and marks read state', () => {
+test('buildGroupNotifications notifies only likes/comments on your posts and likes/replies on your comments', () => {
   const posts: GroupPost[] = [
     {
       id: 'p1',
@@ -136,23 +248,23 @@ test('buildGroupNotifications prioritizes comments on current user posts and mar
       authorName: 'Me',
       authorAvatar: '',
       authorRole: 'user',
-      content: 'My post',
+      content: 'My question post',
       topic: 'question',
-      likedBy: [],
-      commentCount: 1,
+      likedBy: ['u-me', 'u-other', 'u-third'],
+      commentCount: 2,
       createdAt: '2026-12-27T10:00:00.000Z',
     },
     {
       id: 'p2',
       groupId: 'food-spots',
       authorId: 'u-other',
-      authorName: 'Other',
+      authorName: 'Helper',
       authorAvatar: '',
       authorRole: 'user',
-      content: 'Great mohinga spot',
+      content: 'Unrelated post by another member',
       topic: 'recommendation',
-      likedBy: [],
-      commentCount: 0,
+      likedBy: ['u-third'],
+      commentCount: 1,
       createdAt: '2026-12-27T11:00:00.000Z',
     },
   ];
@@ -166,22 +278,81 @@ test('buildGroupNotifications prioritizes comments on current user posts and mar
       authorName: 'Helper',
       authorAvatar: '',
       authorRole: 'user',
-      content: 'Here is the address!',
+      content: 'Comment on your post',
       likedBy: [],
       createdAt: '2026-12-27T12:00:00.000Z',
     },
+    {
+      id: 'c-my-cmt',
+      postId: 'p2',
+      groupId: 'food-spots',
+      parentCommentId: null,
+      authorId: 'u-me',
+      authorName: 'Me',
+      authorAvatar: '',
+      authorRole: 'user',
+      content: 'My comment on another post',
+      likedBy: ['u-other'],
+      createdAt: '2026-12-27T12:15:00.000Z',
+    },
+    {
+      id: 'c-reply-to-me',
+      postId: 'p2',
+      groupId: 'food-spots',
+      parentCommentId: 'c-my-cmt',
+      authorId: 'u-third',
+      authorName: 'Su',
+      authorAvatar: '',
+      authorRole: 'user',
+      content: 'Reply to your comment!',
+      likedBy: [],
+      createdAt: '2026-12-27T12:30:00.000Z',
+    },
+    {
+      id: 'c-self',
+      postId: 'p1',
+      groupId: 'general',
+      parentCommentId: null,
+      authorId: 'u-me',
+      authorName: 'Me',
+      authorAvatar: '',
+      authorRole: 'user',
+      content: 'Self comment should never notify',
+      likedBy: [],
+      createdAt: '2026-12-27T12:45:00.000Z',
+    },
   ];
+
+  // Signed-out user receives no personal notifications
+  assert.equal(
+    buildGroupNotifications({
+      posts,
+      comments,
+      currentUserId: null,
+      readIds: new Set(),
+    }).length,
+    0,
+  );
 
   const list = buildGroupNotifications({
     posts,
     comments,
     currentUserId: 'u-me',
     readIds: new Set(['notif-cmt-c1']),
-    savedCount: 2,
+    nameByUid: { 'u-other': 'Helper', 'u-third': 'Su' },
   });
 
-  assert.equal(list[0].type, 'comment');
-  assert.equal(list[0].read, true);
-  assert.ok(list.some((n) => n.type === 'post'));
-  assert.ok(list.some((n) => n.type === 'system'));
+  // Never emits broadcast 'post' or 'system' notifications, or self comments
+  assert.equal(list.some((n) => n.type === 'post' || n.type === 'system'), false);
+  assert.equal(list.some((n) => n.id.includes('c-self')), false);
+
+  // Includes: reply to my comment, like on my comment, comment on my post, like on my post
+  assert.equal(list.length, 4);
+  assert.equal(list[0].type, 'reply');
+  assert.match(list[0].titleEn, /Su replied to your comment/);
+  assert.equal(list.find((n) => n.id === 'notif-cmt-c1')?.read, true);
+  assert.ok(list.some((n) => n.type === 'like' && n.titleEn.includes('liked your comment')));
+  assert.ok(
+    list.some((n) => n.type === 'like' && n.titleEn === 'Helper and 1 other liked your post'),
+  );
 });

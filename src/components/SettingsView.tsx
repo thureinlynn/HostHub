@@ -29,6 +29,7 @@ interface SettingsViewProps {
   onSetTheme: (theme: ThemeMode) => void;
   onSetLanguage: (lang: LanguageCode) => void;
   onOpenAuthModal: () => void;
+  onOpenProfile: () => void;
   onOpenAdminConsole: () => void;
   onOpenIntroGuide: () => void;
   onBack: () => void;
@@ -56,6 +57,7 @@ export function SettingsView({
   onSetTheme,
   onSetLanguage,
   onOpenAuthModal,
+  onOpenProfile,
   onOpenAdminConsole,
   onOpenIntroGuide,
   onBack,
@@ -178,10 +180,8 @@ export function SettingsView({
         </button>
       </div>
 
-      {/* Direct PWA Install Card */}
-      <section className="liquid-glass rounded-2xl p-6">
-        <PWAInstallButton language={language} variant="card" />
-      </section>
+      {/* Direct PWA Install Card (hidden automatically when already installed) */}
+      <PWAInstallButton language={language} variant="card" />
 
       {/* Theme Mode Setting */}
       <section className="liquid-glass rounded-2xl p-6 space-y-4">
@@ -531,11 +531,11 @@ export function SettingsView({
           )}
           <button
             type="button"
-            onClick={onOpenAuthModal}
+            onClick={currentUser ? onOpenProfile : onOpenAuthModal}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 btn-snappy cursor-pointer"
           >
             <ShieldCheck className="h-3.5 w-3.5 text-[#048A4B]" aria-hidden="true" />
-            <span>{currentUser ? 'Manage Profile' : t.signIn}</span>
+            <span>{currentUser ? (isMm ? 'ပရိုဖိုင် ကြည့်ရန်' : 'View Profile') : t.signIn}</span>
           </button>
         </div>
       </section>

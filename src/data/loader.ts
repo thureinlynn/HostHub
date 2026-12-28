@@ -171,6 +171,7 @@ export function normalizeListingInput(
     avg_rating:
       typeof raw.avg_rating === 'number' && Number.isFinite(raw.avg_rating) ? raw.avg_rating : 0,
     is_sample: typeof raw.is_sample === 'boolean' ? raw.is_sample : !raw.verified && !cleanStr(raw.source_url),
+    createdBy: cleanStr(raw.createdBy),
     updated_at: cleanStr(raw.updated_at) ?? new Date().toISOString(),
   };
 

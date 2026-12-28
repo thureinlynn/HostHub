@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bell, Bookmark, CheckCheck, MessageCircle, MessageSquarePlus, Sparkles, X } from 'lucide-react';
+import { Bell, Bookmark, CheckCheck, MessageCircle, MessageSquarePlus, Sparkles, ThumbsUp, X } from 'lucide-react';
 import type { LanguageCode } from '../data/i18n';
 import type { AppNotification } from '../types/groups';
 import { formatPostDateTime, formatRelativeTime } from '../utils/groupsForum';
@@ -140,11 +140,13 @@ export function NotificationsMenu({
             const Icon =
               notif.type === 'reply' || notif.type === 'comment'
                 ? MessageCircle
-                : notif.type === 'post'
-                  ? MessageSquarePlus
-                  : notif.type === 'system'
-                    ? Bookmark
-                    : Sparkles;
+                : notif.type === 'like'
+                  ? ThumbsUp
+                  : notif.type === 'post'
+                    ? MessageSquarePlus
+                    : notif.type === 'system'
+                      ? Bookmark
+                      : Sparkles;
             return (
               <button
                 key={notif.id}

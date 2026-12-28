@@ -20,6 +20,8 @@ export type GroupAccentColor =
 
 export type PostTopicTag = 'discussion' | 'question' | 'recommendation' | 'event' | 'update';
 
+export type GroupPostSort = 'active' | 'latest' | 'most_commented' | 'most_liked';
+
 export interface ForumGroup {
   id: string;
   nameEn: string;

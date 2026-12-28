@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Download, Share, Smartphone, X } from 'lucide-react';
+import { Download, Share, Smartphone, X } from 'lucide-react';
 import type { LanguageCode } from '../data/i18n';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
@@ -50,8 +50,8 @@ export function PWAInstallButton({
     setShowInstructions(true);
   };
 
-  // In the top header, hide once already installed as a standalone app
-  if (variant === 'header' && isInstalled) {
+  // Hide install button & card completely once the app is already installed on this device
+  if (isInstalled) {
     return null;
   }
 
@@ -206,46 +206,36 @@ export function PWAInstallButton({
   if (variant === 'card') {
     return (
       <>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="h-12 w-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-800/60 flex items-center justify-center shrink-0">
-              {isInstalled ? (
-                <CheckCircle2 className="h-6 w-6 text-[#048A4B] dark:text-emerald-400" aria-hidden="true" />
-              ) : (
+        <section
+          data-testid="settings-pwa-install-card"
+          className="liquid-glass rounded-2xl p-6"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="h-12 w-12 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-800/60 flex items-center justify-center shrink-0">
                 <Smartphone className="h-6 w-6 text-[#048A4B] dark:text-emerald-400" aria-hidden="true" />
-              )}
-            </div>
-            <div>
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                {isMm ? 'HostHub App ထည့်သွင်းရန်' : 'Install HostHub App'}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {isInstalled
-                  ? isMm
-                    ? 'HostHub ကို App အဖြစ် ထည့်သွင်းအသုံးပြုနေပါပြီ။'
-                    : 'Running as an installed app on this device.'
-                  : isInstallable
+              </div>
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  {isMm ? 'HostHub App ထည့်သွင်းရန်' : 'Install HostHub App'}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {isInstallable
                     ? isMm
                       ? 'တစ်ချက်နှိပ်ရုံဖြင့် Home Screen ပေါ်သို့ တိုက်ရိုက်ထည့်သွင်းနိုင်ပါသည်။'
                       : 'Ready for one-tap install directly to your home screen.'
                     : isMm
                       ? 'ဖုန်း/ကွန်ပျူတာတွင် App အဖြစ် အမြန်ဖွင့်ရန်နှင့် အော့ဖ်လိုင်းသုံးရန် ထည့်သွင်းပါ။'
                       : 'Add HostHub to your home screen for quick launch and offline access.'}
-              </p>
-              {statusMessage && (
-                <p className="mt-1 text-xs font-medium text-[#048A4B] dark:text-emerald-400">
-                  {statusMessage}
                 </p>
-              )}
+                {statusMessage && (
+                  <p className="mt-1 text-xs font-medium text-[#048A4B] dark:text-emerald-400">
+                    {statusMessage}
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
 
-          {isInstalled ? (
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-[#048A4B] dark:text-emerald-300 text-xs font-semibold whitespace-nowrap self-start sm:self-auto">
-              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              <span>{isMm ? 'ထည့်သွင်းပြီး' : 'Installed'}</span>
-            </span>
-          ) : (
             <button
               type="button"
               data-testid="settings-pwa-install-btn"
@@ -255,8 +245,8 @@ export function PWAInstallButton({
               <Download className="h-4 w-4" aria-hidden="true" />
               <span>{isMm ? 'App ထည့်သွင်းရန်' : 'Install App'}</span>
             </button>
-          )}
-        </div>
+          </div>
+        </section>
         {instructionsModal}
       </>
     );

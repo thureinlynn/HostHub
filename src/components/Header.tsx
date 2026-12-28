@@ -1,4 +1,4 @@
-import { Bookmark, Globe, Search, Settings, SlidersHorizontal, UserCircle, Users } from 'lucide-react';
+import { Bookmark, Search, Settings, SlidersHorizontal, Store, UserCircle, Users } from 'lucide-react';
 import { UI_COPY, type LanguageCode } from '../data/i18n';
 import type { AppRoute } from '../routing/hashRouter';
 import { isConsoleAuthorized } from '../storage/authAdapter';
@@ -61,7 +61,7 @@ export function Header({
             />
           </a>
 
-          {/* Zone 2: Single-line Desktop Nav Links (4 Tabs: Search, Regions, Groups, Settings) */}
+          {/* Zone 2: Single-line Desktop Nav Links (4 Tabs: Search, Pages, Groups, Settings) */}
           <nav
             aria-label="Primary Navigation"
             className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300"
@@ -81,18 +81,19 @@ export function Header({
               {t.navSearch}
             </a>
             <a
-              href="#/states"
+              href="#/pages"
+              data-testid="nav-pages-link"
               onClick={(e) => {
                 e.preventDefault();
-                onNavigate('#/states');
+                onNavigate('#/pages');
               }}
               className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-                route.view === 'states'
+                route.view === 'pages'
                   ? 'text-slate-900 dark:text-white border-[#048A4B]'
                   : 'border-transparent hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              {t.navStates}
+              {t.navPages}
             </a>
             <a
               href="#/groups"
@@ -196,7 +197,9 @@ export function Header({
               }
               className={`h-9 inline-flex items-center gap-2 rounded-full border btn-snappy whitespace-nowrap shrink-0 cursor-pointer ${
                 currentUser
-                  ? 'pl-1 pr-1 sm:pr-2.5 bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white hover:border-[#048A4B]'
+                  ? route.view === 'profile'
+                    ? 'pl-1 pr-1 sm:pr-2.5 bg-[#048A4B]/12 border-[#048A4B] text-[#048A4B] dark:text-emerald-300'
+                    : 'pl-1 pr-1 sm:pr-2.5 bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white hover:border-[#048A4B]'
                   : 'px-2 sm:px-2.5 bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#048A4B]'
               }`}
             >
@@ -222,7 +225,7 @@ export function Header({
         </div>
       </header>
 
-      {/* Lightweight Mobile Bottom Navigation Dock (4 Tabs: Search, Regions, Groups, Settings) */}
+      {/* Lightweight Mobile Bottom Navigation Dock (4 Tabs: Search, Pages, Groups, Settings) */}
       <nav
         aria-label="Mobile Navigation"
         data-testid="mobile-bottom-nav"
@@ -246,19 +249,20 @@ export function Header({
           </a>
 
           <a
-            href="#/states"
+            href="#/pages"
+            data-testid="mobile-nav-pages-link"
             onClick={(e) => {
               e.preventDefault();
-              onNavigate('#/states');
+              onNavigate('#/pages');
             }}
             className={`min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold btn-snappy whitespace-nowrap ${
-              route.view === 'states'
+              route.view === 'pages'
                 ? 'bg-[#048A4B]/12 text-[#048A4B] dark:text-emerald-400'
                 : 'text-slate-600 dark:text-slate-300'
             }`}
           >
-            <Globe className="h-4 w-4" aria-hidden="true" />
-            <span>{t.navStates}</span>
+            <Store className="h-4 w-4" aria-hidden="true" />
+            <span>{t.navPages}</span>
           </a>
 
           <a

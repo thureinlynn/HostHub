@@ -240,7 +240,15 @@ export async function fetchPublicCustomListings(): Promise<Listing[]> {
   const path = 'custom_listings';
   try {
     const snap = await getDocs(query(collection(db, 'custom_listings'), limit(200)));
-    return snap.docs.map((d) => d.data() as Listing);
+    return snap.docs.map((d) => {
+      const data = d.data() as Listing & { updatedAt?: unknown };
+      return {
+        ...data,
+        id: String(data.id || d.id),
+        createdBy: typeof data.createdBy === 'string' ? data.createdBy : null,
+        updated_at: data.updatedAt ? toIso(data.updatedAt) : data.updated_at,
+      };
+    });
   } catch (error) {
     if (isPermissionDenied(error)) {
       console.warn(
@@ -252,23 +260,49 @@ export async function fetchPublicCustomListings(): Promise<Listing[]> {
   }
 }
 
-export async function saveCustomListingDoc(listing: Listing): Promise<void> {
+export async function saveCustomListingDoc(
+  listing: Listing,
+  options?: { isStaff?: boolean },
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
   const safeId = sanitizeId(listing.id);
   const path = `custom_listings/${safeId}`;
+  const isStaff = Boolean(options?.isStaff);
+
+  const rawPayload: Record<string, unknown> = {
+    id: safeId,
+    slug: listing.slug.slice(0, 160),
+    name_en: listing.name_en.slice(0, 160),
+    name_mm: listing.name_mm ?? null,
+    category: listing.category.slice(0, 50),
+    state: listing.state.toUpperCase().slice(0, 2),
+    city: listing.city.slice(0, 80),
+    zip: listing.zip ?? null,
+    address: listing.address ?? null,
+    lat: listing.lat ?? null,
+    lng: listing.lng ?? null,
+    phone: listing.phone ?? null,
+    website: listing.website ?? null,
+    facebook: listing.facebook ?? null,
+    instagram: listing.instagram ?? null,
+    telegram: listing.telegram ?? null,
+    languages: (listing.languages || ['Burmese', 'English']).slice(0, 15),
+    hours: listing.hours ?? null,
+    tags: (listing.tags || []).slice(0, 30),
+    verified: isStaff ? Boolean(listing.verified) : Boolean(listing.verified && listing.createdBy === uid),
+    source_url: listing.source_url ?? null,
+    base_points: typeof listing.base_points === 'number' ? listing.base_points : 20,
+    review_count: typeof listing.review_count === 'number' ? listing.review_count : 0,
+    avg_rating: typeof listing.avg_rating === 'number' ? listing.avg_rating : 0,
+    is_sample: Boolean(listing.is_sample),
+    createdBy: listing.createdBy || uid,
+    updated_at: listing.updated_at || new Date().toISOString(),
+    updatedAt: serverTimestamp(),
+  };
+
   try {
-    await setDoc(doc(db, 'custom_listings', safeId), {
-      ...listing,
-      id: safeId,
-      slug: listing.slug.slice(0, 160),
-      name_en: listing.name_en.slice(0, 160),
-      category: listing.category.slice(0, 50),
-      state: listing.state.toUpperCase().slice(0, 2),
-      city: listing.city.slice(0, 80),
-      verified: Boolean(listing.verified),
-      languages: (listing.languages || []).slice(0, 15),
-      tags: (listing.tags || []).slice(0, 30),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'custom_listings', safeId), rawPayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

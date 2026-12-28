@@ -30,6 +30,7 @@ export interface HostHubRepository {
 
   getCustomListings(): Listing[];
   addListings(candidates: Listing[], existingMasterListings?: Listing[]): ImportListingsResult;
+  updateCustomListing(listing: Listing): Listing[];
   deleteCustomListing(listingId: string): Listing[];
 
   getActivatedStateCodes(): string[];

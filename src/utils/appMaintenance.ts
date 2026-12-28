@@ -81,10 +81,10 @@ export function getGuideSteps(language: LanguageCode): GuideStep[] {
         id: 'regions',
         icon: 'regions',
         eyebrow: 'အဆင့် ၂ / ၄',
-        title: 'ပြည်နယ်နှင့် ကဏ္ဍအလိုက် စစ်ထုတ်ပါ',
+        title: 'လုပ်ငန်း စာမျက်နှာများ ကြည့်ရှုပြီး ဖန်တီးပါ',
         description:
-          'Regions တဘ်မှတစ်ဆင့် မိမိနေထိုင်ရာ ပြည်နယ်ကို ရွေးချယ်ပြီး အတည်ပြုပြီး (Verified) ဝန်ဆောင်မှုများကို စစ်ထုတ်ကြည့်ရှုပါ။',
-        tip: 'ဒေသအသစ်များအတွက်လည်း ဒေတာတောင်းဆိုနိုင်ပါသည်။',
+          'Pages တဘ်မှတစ်ဆင့် အမေရိကန်တစ်ဝှမ်းရှိ မြန်မာလုပ်ငန်းများကို အောက်သို့ဆွဲကြည့်၍ ရှာဖွေနိုင်ပြီး သင့်လုပ်ငန်းစာမျက်နှာကိုလည်း ကိုယ်တိုင်ထည့်သွင်းနိုင်ပါသည်။',
+        tip: 'စာမျက်နှာအသစ် ဖန်တီးရန် Pages အပေါ်ပိုင်းရှိ Create Page ခလုတ်ကို နှိပ်ပါ။',
       },
       {
         id: 'saved',
@@ -121,10 +121,10 @@ export function getGuideSteps(language: LanguageCode): GuideStep[] {
       id: 'regions',
       icon: 'regions',
       eyebrow: 'Step 2 of 4',
-      title: 'Browse by Regions & Categories',
+      title: 'Browse Business Pages & Add Yours',
       description:
-        'Switch between US regions, explore categories with clean icons, and filter by verified status or ratings to find trusted local help fast.',
-      tip: 'Don’t see your state yet? Request region data right from the Regions tab.',
+        'Scroll through Burmese businesses across the US in the Pages tab, filter by state or category, or create a page for your own business.',
+      tip: 'Tap Create Page at the top of Pages anytime to list and manage your business.',
     },
     {
       id: 'saved',

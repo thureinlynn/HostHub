@@ -46,10 +46,10 @@ export function Footer({
         <div className="flex flex-wrap items-center gap-5 text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300">
           <button
             type="button"
-            onClick={() => onNavigate('#/states')}
+            onClick={() => onNavigate('#/pages')}
             className="hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
           >
-            {isMm ? 'ဒေသများ' : 'Regions'}
+            {isMm ? 'စာမျက်နှာများ' : 'Pages'}
           </button>
           <button
             type="button"
@@ -63,7 +63,7 @@ export function Footer({
             onClick={onOpenAddModal}
             className="hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
           >
-            {isMm ? 'JSON ထည့်သွင်းရန်' : 'Contribute Service'}
+            {isMm ? 'လုပ်ငန်းစာမျက်နှာ ဖန်တီးမည်' : 'Create Business Page'}
           </button>
           {isConsoleAuthorized && (
             <button

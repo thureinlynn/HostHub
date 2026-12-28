@@ -49,6 +49,7 @@ interface ListingDetailProps {
   }) => void;
   onVoteHelpful: (reviewId: string) => void;
   onOpenSuggestEdit: () => void;
+  onEditMyPage?: () => void;
   onOpenAuthModal: () => void;
 }
 
@@ -77,6 +78,7 @@ export function ListingDetail({
   onAddReview,
   onVoteHelpful,
   onOpenSuggestEdit,
+  onEditMyPage,
   onOpenAuthModal,
 }: ListingDetailProps) {
   const [authorName, setAuthorName] = useState('');
@@ -390,7 +392,18 @@ export function ListingDetail({
                 </p>
               )}
 
-              <div className="mt-4">
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                {currentUser && listing.createdBy === currentUser.uid && onEditMyPage && (
+                  <button
+                    type="button"
+                    data-testid="detail-edit-my-page-btn"
+                    onClick={onEditMyPage}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-emerald-600 hover:bg-[#048A4B] text-white text-xs font-semibold btn-snappy cursor-pointer"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{isMm ? 'ကျွန်ုပ်၏ စာမျက်နှာ ပြင်ဆင်မည်' : 'Edit My Page'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onOpenSuggestEdit}

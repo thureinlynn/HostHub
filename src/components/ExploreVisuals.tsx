@@ -1,4 +1,4 @@
-import { ArrowRight, Globe } from 'lucide-react';
+import { ArrowRight, Store } from 'lucide-react';
 import { UI_COPY, type LanguageCode } from '../data/i18n';
 import type { CategoryId } from '../types/listing';
 import type { StateInfo } from '../types/state';
@@ -13,7 +13,7 @@ interface ExploreCardItem {
   alt: string;
   imageClass?: string;
   category?: CategoryId | 'all';
-  action: 'category' | 'states';
+  action: 'category' | 'pages';
 }
 
 const EXPLORE_ITEMS: ExploreCardItem[] = [
@@ -52,14 +52,14 @@ const EXPLORE_ITEMS: ExploreCardItem[] = [
   },
   {
     id: 'explore-hubs',
-    title_en: 'All US Regions',
-    title_mm: 'အမေရိကန် ဒေသများ',
-    subtitle_en: '50 Regions · Coast to Coast',
-    subtitle_mm: 'ဒေသ ၅၀ · တစ်နိုင်ငံလုံး',
+    title_en: 'All Business Pages',
+    title_mm: 'လုပ်ငန်း စာမျက်နှာများ',
+    subtitle_en: 'Browse · Add Your Business',
+    subtitle_mm: 'ကြည့်ရှု · လုပ်ငန်းထည့်သွင်းရန်',
     image: '/src/assets/images/flat_human_hubs_1798412608646.jpg',
     alt: 'Flat design illustration of neighbors exploring local shops and a US map with pins',
     imageClass: 'scale-110',
-    action: 'states',
+    action: 'pages',
   },
 ];
 
@@ -70,7 +70,7 @@ interface ExploreVisualsProps {
   language: LanguageCode;
   onSelectCategory: (cat: CategoryId | 'all') => void;
   onSelectState: (code: string) => void;
-  onOpenStatesDirectory: () => void;
+  onOpenPages: () => void;
 }
 
 export function ExploreVisuals({
@@ -80,7 +80,7 @@ export function ExploreVisuals({
   language,
   onSelectCategory,
   onSelectState,
-  onOpenStatesDirectory,
+  onOpenPages,
 }: ExploreVisualsProps) {
   const activeStates = states.filter((s) => s.status === 'active');
   const t = UI_COPY[language];
@@ -101,11 +101,11 @@ export function ExploreVisuals({
 
         <button
           type="button"
-          onClick={onOpenStatesDirectory}
+          onClick={onOpenPages}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#048A4B] hover:text-[#048A4B] dark:hover:text-emerald-400 btn-snappy whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <Globe className="h-3.5 w-3.5 text-[#048A4B] dark:text-emerald-400" aria-hidden="true" />
-          <span>{t.view50States}</span>
+          <Store className="h-3.5 w-3.5 text-[#048A4B] dark:text-emerald-400" aria-hidden="true" />
+          <span>{t.viewAllPages}</span>
         </button>
       </div>
 
@@ -119,8 +119,8 @@ export function ExploreVisuals({
               type="button"
               data-testid={item.id}
               onClick={() => {
-                if (item.action === 'states') {
-                  onOpenStatesDirectory();
+                if (item.action === 'pages') {
+                  onOpenPages();
                 } else if (item.category) {
                   onSelectCategory(item.category);
                 }

@@ -242,6 +242,20 @@ export class LocalStorageRepository implements HostHubRepository {
     };
   }
 
+  updateCustomListing(listing: Listing): Listing[] {
+    const current = this.getCustomListings();
+    const exists = current.some((item) => item.id === listing.id);
+    const updatedItem: Listing = {
+      ...listing,
+      updated_at: new Date().toISOString(),
+    };
+    const next = exists
+      ? current.map((item) => (item.id === listing.id ? updatedItem : item))
+      : [updatedItem, ...current];
+    this.writeJson(KEYS.customListings, next);
+    return next;
+  }
+
   deleteCustomListing(listingId: string): Listing[] {
     const next = this.getCustomListings().filter((item) => item.id !== listingId);
     this.writeJson(KEYS.customListings, next);

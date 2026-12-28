@@ -46,6 +46,7 @@ export interface Listing {
   review_count: number;
   avg_rating: number;
   is_sample?: boolean;
+  createdBy?: string | null;
   updated_at?: string;
 }
 

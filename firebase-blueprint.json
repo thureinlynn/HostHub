@@ -264,7 +264,7 @@
     },
     "CustomListing": {
       "title": "CustomListing",
-      "description": "Admin/Moderator managed service listing added beyond bundled JSON seeds.",
+      "description": "User or staff managed service listing added beyond bundled JSON seeds.",
       "type": "object",
       "properties": {
         "id": {
@@ -300,6 +300,10 @@
         },
         "verified": {
           "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128
         },
         "updatedAt": {
           "type": "string",

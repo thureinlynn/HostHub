@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
 import { AddImportModal } from './components/AddImportModal';
 import { AdminConsole } from './components/AdminConsole';
 import { AuthModal } from './components/AuthModal';
+import { BusinessPageModal } from './components/BusinessPageModal';
 import { ExploreVisuals } from './components/ExploreVisuals';
 import { FilterBar } from './components/FilterBar';
 import { Footer } from './components/Footer';
@@ -12,11 +13,12 @@ import { IntroGuideModal } from './components/IntroGuideModal';
 import { ListingCard } from './components/ListingCard';
 import { ListingDetail } from './components/ListingDetail';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PagesView } from './components/PagesView';
+import { ProfileView } from './components/ProfileView';
 import { RequestDataModal } from './components/RequestDataModal';
 import { SavedView } from './components/SavedView';
 import { SearchHero } from './components/SearchHero';
 import { SettingsView } from './components/SettingsView';
-import { StatesDirectory } from './components/StatesDirectory';
 import { SuggestEditModal } from './components/SuggestEditModal';
 import { INTRO_SEEN_STORAGE_KEY } from './config/appMeta';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -194,6 +196,10 @@ export default function App() {
   const [requestModalOpen, setRequestModalOpen] = useState(false);
   const [requestModalState, setRequestModalState] = useState<string | undefined>(undefined);
   const [addImportModalOpen, setAddImportModalOpen] = useState(false);
+  const [businessModalOpen, setBusinessModalOpen] = useState(false);
+  const [businessModalMode, setBusinessModalMode] = useState<'create' | 'edit'>('create');
+  const [editingBusinessListing, setEditingBusinessListing] = useState<Listing | null>(null);
+  const [pendingCreatePageAfterSignIn, setPendingCreatePageAfterSignIn] = useState(false);
   const [suggestEditListing, setSuggestEditListing] = useState<Listing | null>(null);
   const [introGuideOpen, setIntroGuideOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -751,10 +757,17 @@ export default function App() {
 
   const handleImportListings = useCallback(
     (candidates: Listing[]) => {
-      const res = defaultRepository.addListings(candidates, baseStateListings);
+      const prepared = candidates.map((item) => ({
+        ...item,
+        createdBy: item.createdBy || currentUser?.uid || null,
+      }));
+      const res = defaultRepository.addListings(prepared, baseStateListings);
       setCustomListings((prev) => deduplicateListings([...res.added, ...prev]));
-      if (currentUser && isConsoleAuthorized(currentUser)) {
-        res.added.forEach((item) => saveCustomListingDoc(item).catch((e) => console.error(e)));
+      if (currentUser) {
+        const isStaffUser = isConsoleAuthorized(currentUser);
+        res.added.forEach((item) =>
+          saveCustomListingDoc(item, { isStaff: isStaffUser }).catch((e) => console.error(e)),
+        );
       }
       const firstState = res.added[0]?.state;
       if (firstState && firstState !== selectedState && selectedState !== 'ALL') {
@@ -768,6 +781,108 @@ export default function App() {
       };
     },
     [baseStateListings, selectedState, currentUser],
+  );
+
+  const openCreateBusinessModal = useCallback(() => {
+    if (!currentUser) {
+      setPendingCreatePageAfterSignIn(true);
+      setAuthModalOpen(true);
+      return;
+    }
+    setEditingBusinessListing(null);
+    setBusinessModalMode('create');
+    setBusinessModalOpen(true);
+  }, [currentUser]);
+
+  const openEditBusinessModal = useCallback(
+    (listing: Listing) => {
+      if (!currentUser) {
+        setAuthModalOpen(true);
+        return;
+      }
+      setEditingBusinessListing(listing);
+      setBusinessModalMode('edit');
+      setBusinessModalOpen(true);
+    },
+    [currentUser],
+  );
+
+  useEffect(() => {
+    if (currentUser && pendingCreatePageAfterSignIn) {
+      setPendingCreatePageAfterSignIn(false);
+      setEditingBusinessListing(null);
+      setBusinessModalMode('create');
+      setBusinessModalOpen(true);
+    }
+  }, [currentUser, pendingCreatePageAfterSignIn]);
+
+  const handleCreateBusinessPage = useCallback(
+    async (candidate: Listing): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser) {
+        setAuthModalOpen(true);
+        return { ok: false, error: 'Please sign in to create a business page.' };
+      }
+      const isStaffUser = isConsoleAuthorized(currentUser);
+      const prepared: Listing = {
+        ...candidate,
+        createdBy: currentUser.uid,
+        verified: isStaffUser ? Boolean(candidate.verified) : false,
+        is_sample: false,
+        updated_at: new Date().toISOString(),
+      };
+      const res = defaultRepository.addListings([prepared], mergedAllListings);
+      if (res.added.length === 0) {
+        return {
+          ok: false,
+          error: isMm
+            ? 'ဤလုပ်ငန်းအမည်နှင့် မြို့/ZIP ရှိပြီးသား ဖြစ်နေပါသည်။'
+            : 'A business page with this name and location already exists.',
+        };
+      }
+      setCustomListings((prev) => deduplicateListings([prepared, ...prev]));
+      try {
+        await saveCustomListingDoc(prepared, { isStaff: isStaffUser });
+      } catch (err) {
+        console.warn('Could not sync new business page to Firestore:', err);
+      }
+      return { ok: true };
+    },
+    [currentUser, mergedAllListings, isMm],
+  );
+
+  const handleUpdateBusinessPage = useCallback(
+    async (updated: Listing): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser) {
+        setAuthModalOpen(true);
+        return { ok: false, error: 'Please sign in to edit this page.' };
+      }
+      const isStaffUser = isConsoleAuthorized(currentUser);
+      const isOwner = updated.createdBy === currentUser.uid;
+      if (!isStaffUser && !isOwner) {
+        return { ok: false, error: 'Only the page creator or staff can edit this page.' };
+      }
+      const prepared: Listing = {
+        ...updated,
+        createdBy: updated.createdBy || currentUser.uid,
+        verified: isStaffUser ? Boolean(updated.verified) : Boolean(updated.verified),
+        updated_at: new Date().toISOString(),
+      };
+      const next = defaultRepository.updateCustomListing(prepared);
+      setCustomListings((prev) => {
+        const map = new Map<string, Listing>();
+        for (const item of next) map.set(item.id, item);
+        for (const item of prev) if (!map.has(item.id)) map.set(item.id, item);
+        map.set(prepared.id, prepared);
+        return Array.from(map.values());
+      });
+      try {
+        await saveCustomListingDoc(prepared, { isStaff: isStaffUser });
+      } catch (err) {
+        console.warn('Could not sync updated business page to Firestore:', err);
+      }
+      return { ok: true };
+    },
+    [currentUser],
   );
 
   const handleDeleteCustomListing = useCallback(
@@ -872,17 +987,19 @@ export default function App() {
     }
   }, [route, selectedGroupId]);
 
-  const notifications = useMemo(
-    () =>
-      buildGroupNotifications({
-        posts: groupPosts,
-        comments: groupComments,
-        currentUserId: currentUser?.uid ?? null,
-        readIds: readNotificationIds,
-        savedCount: favorites.length,
-      }),
-    [groupPosts, groupComments, currentUser?.uid, readNotificationIds, favorites.length],
-  );
+  const notifications = useMemo(() => {
+    const nameByUid: Record<string, string> = {};
+    for (const u of usersList) {
+      if (u.uid && u.displayName) nameByUid[u.uid] = u.displayName;
+    }
+    return buildGroupNotifications({
+      posts: groupPosts,
+      comments: groupComments,
+      currentUserId: currentUser?.uid ?? null,
+      readIds: readNotificationIds,
+      nameByUid,
+    });
+  }, [groupPosts, groupComments, currentUser?.uid, readNotificationIds, usersList]);
 
   const persistReadNotifications = (next: Set<string>) => {
     setReadNotificationIds(next);
@@ -1120,7 +1237,7 @@ export default function App() {
         onMarkNotificationRead={handleMarkNotificationRead}
         onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
         onNavigate={handleNavigate}
-        onOpenAuthModal={() => setAuthModalOpen(true)}
+        onOpenAuthModal={() => (currentUser ? handleNavigate('#/profile') : setAuthModalOpen(true))}
       />
 
       <div className="flex-1">
@@ -1231,9 +1348,46 @@ export default function App() {
             onSetTheme={setTheme}
             onSetLanguage={setLanguage}
             onOpenAuthModal={() => setAuthModalOpen(true)}
+            onOpenProfile={() => handleNavigate('#/profile')}
             onOpenAdminConsole={() => handleNavigate('#/admin')}
             onOpenIntroGuide={() => setIntroGuideOpen(true)}
             onBack={() => handleNavigate('#/')}
+          />
+        )}
+
+        {route.view === 'profile' && (
+          <ProfileView
+            currentUser={currentUser}
+            authReady={authReady}
+            pointsSummary={pointsSummary}
+            savedCount={favorites.length}
+            allListings={mergedAllListings}
+            groups={allGroups}
+            groupPosts={groupPosts}
+            language={language}
+            onNavigate={handleNavigate}
+            onOpenAuthModal={() => setAuthModalOpen(true)}
+            onOpenCreatePage={openCreateBusinessModal}
+            onOpenEditPage={openEditBusinessModal}
+            onSignOut={async () => {
+              await signOutFirebase();
+              setCurrentUser(null);
+              setUsersList([]);
+            }}
+          />
+        )}
+
+        {route.view === 'pages' && (
+          <PagesView
+            listings={mergedAllListings}
+            states={effectiveStates}
+            favoriteByListingId={favoriteByListingId}
+            favoriteCategories={favoriteCategories}
+            language={language}
+            onSaveWithCategory={handleSaveWithCategory}
+            onRemoveFavorite={handleRemoveFavorite}
+            onNavigate={handleNavigate}
+            onOpenCreatePage={openCreateBusinessModal}
           />
         )}
 
@@ -1258,6 +1412,7 @@ export default function App() {
               onAddReview={handleAddReview}
               onVoteHelpful={handleVoteHelpful}
               onOpenSuggestEdit={() => setSuggestEditListing(detailListing)}
+              onEditMyPage={() => openEditBusinessModal(detailListing)}
               onOpenAuthModal={() => setAuthModalOpen(true)}
             />
           ) : (
@@ -1277,26 +1432,6 @@ export default function App() {
               </button>
             </main>
           ))}
-
-        {route.view === 'states' && (
-          <StatesDirectory
-            states={effectiveStates}
-            stateRequests={stateRequests}
-            language={language}
-            onSelectState={(code) => {
-              handleStateChange(code);
-              handleNavigate('#/');
-            }}
-            onOpenRequestModal={(code) => {
-              setRequestModalState(code);
-              setRequestModalOpen(true);
-            }}
-            onOpenImportForState={(code) => {
-              handleStateChange(code);
-              setAddImportModalOpen(true);
-            }}
-          />
-        )}
 
         {route.view === 'saved' && (
           <SavedView
@@ -1342,7 +1477,7 @@ export default function App() {
                 scrollToResults();
               }}
               onSelectState={handleStateChange}
-              onOpenStatesDirectory={() => handleNavigate('#/states')}
+              onOpenPages={() => handleNavigate('#/pages')}
             />
 
             <main
@@ -1403,7 +1538,7 @@ export default function App() {
                       </p>
                       <button
                         type="button"
-                        onClick={() => handleNavigate(hasConsoleAccess ? '#/admin' : '#/states')}
+                        onClick={() => handleNavigate(hasConsoleAccess ? '#/admin' : '#/pages')}
                         className="font-semibold text-[#048A4B] dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0 self-start sm:self-auto cursor-pointer"
                       >
                         {t.sampleBannerAction}
@@ -1577,7 +1712,7 @@ export default function App() {
         language={language}
         isConsoleAuthorized={hasConsoleAccess}
         onNavigate={handleNavigate}
-        onOpenAddModal={() => setAddImportModalOpen(true)}
+        onOpenAddModal={openCreateBusinessModal}
         onOpenRequestModal={(code) => {
           setRequestModalState(code);
           setRequestModalOpen(true);
@@ -1639,6 +1774,22 @@ export default function App() {
         onImportListings={handleImportListings}
         onExportCurrentState={handleExportCurrentState}
         onExportAllCustom={handleExportAllCustom}
+      />
+
+      <BusinessPageModal
+        isOpen={businessModalOpen}
+        mode={businessModalMode}
+        initialListing={editingBusinessListing}
+        defaultStateCode={selectedState}
+        states={effectiveStates}
+        language={language}
+        canMarkVerified={hasConsoleAccess}
+        onClose={() => {
+          setBusinessModalOpen(false);
+          setEditingBusinessListing(null);
+        }}
+        onSubmitCreate={handleCreateBusinessPage}
+        onSubmitEdit={handleUpdateBusinessPage}
       />
 
       {suggestEditListing && (
