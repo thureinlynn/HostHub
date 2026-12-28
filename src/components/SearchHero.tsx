@@ -178,7 +178,7 @@ export function SearchHero({
             <span className="text-[#D97706]">Hub</span>
           </div>
 
-          <h1 className="mt-1.5 font-fancy italic text-sm sm:text-base font-medium tracking-wide text-slate-600 dark:text-slate-300 text-balance">
+          <h1 className="mt-1.5 font-fancy text-sm sm:text-base font-medium tracking-tight text-slate-600 dark:text-slate-300 text-balance">
             {t.heroHeadline}
           </h1>
         </div>

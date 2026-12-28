@@ -4,7 +4,7 @@
 @theme {
   --font-display: "Plus Jakarta Sans", "Noto Sans Myanmar", system-ui, sans-serif;
   --font-sans: "DM Sans", "Noto Sans Myanmar", system-ui, sans-serif;
-  --font-fancy: "Playfair Display", "Noto Sans Myanmar", Georgia, serif;
+  --font-fancy: "Fraunces", "Noto Sans Myanmar", Georgia, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
   --color-hub-green: #048A4B;
