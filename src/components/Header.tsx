@@ -1,6 +1,7 @@
-import { Bookmark, Globe, Search, Settings, UserCircle, Users } from 'lucide-react';
+import { Bookmark, Globe, Search, Settings, SlidersHorizontal, UserCircle, Users } from 'lucide-react';
 import { UI_COPY, type LanguageCode } from '../data/i18n';
 import type { AppRoute } from '../routing/hashRouter';
+import { isConsoleAuthorized } from '../storage/authAdapter';
 import type { UserAccount } from '../types/auth';
 import type { UserPointsSummary } from '../types/community';
 import type { AppNotification } from '../types/groups';
@@ -35,6 +36,8 @@ export function Header({
 }: HeaderProps) {
   const isSearchActive = route.view === 'directory' || route.view === 'detail';
   const t = UI_COPY[language];
+  const isMm = language === 'mm';
+  const hasConsoleAccess = isConsoleAuthorized(currentUser);
 
   return (
     <>
@@ -159,6 +162,27 @@ export function Header({
               onMarkAllRead={onMarkAllNotificationsRead}
               onNavigate={onNavigate}
             />
+
+            {hasConsoleAccess && (
+              <a
+                href="#/admin"
+                data-testid="header-admin-link"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('#/admin');
+                }}
+                aria-label={isMm ? 'စီမံခန့်ခွဲမှု စင်တာ' : 'Open Admin Console'}
+                title={isMm ? 'စီမံခန့်ခွဲမှု စင်တာ' : 'Open Admin Console'}
+                className={`h-9 inline-flex items-center justify-center gap-1.5 rounded-full border text-xs font-semibold btn-snappy shrink-0 whitespace-nowrap transition-colors ${
+                  route.view === 'admin'
+                    ? 'px-2.5 sm:px-3 bg-[#048A4B] border-[#048A4B] text-white shadow-xs'
+                    : 'px-2.5 sm:px-3 border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/90 dark:bg-emerald-950/60 text-[#048A4B] dark:text-emerald-400 hover:bg-[#048A4B] hover:text-white hover:border-[#048A4B]'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Admin Console</span>
+              </a>
+            )}
 
             <button
               type="button"

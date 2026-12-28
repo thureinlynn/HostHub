@@ -9,12 +9,14 @@ import {
   Download,
   FileJson,
   Globe,
+  Link2,
   ListChecks,
   Lock,
   Plus,
   RotateCcw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
@@ -155,6 +157,7 @@ export function AdminConsole({
   const [staffPassword, setStaffPassword] = useState('');
   const [staffRole, setStaffRole] = useState<'moderator' | 'admin'>('moderator');
   const [staffFeedback, setStaffFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [copiedLinkUid, setCopiedLinkUid] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState('');
   const [regionFilter, setRegionFilter] = useState('');
 
@@ -472,6 +475,23 @@ export function AdminConsole({
     setStaffName('');
     setStaffEmail('');
     setStaffPassword('');
+  };
+
+  const getAdminConsoleUrl = () => {
+    if (typeof window === 'undefined') return '#/admin';
+    return `${window.location.origin}/#/admin`;
+  };
+
+  const handleCopyAdminConsoleLink = async (key: string) => {
+    try {
+      await navigator.clipboard.writeText(getAdminConsoleUrl());
+    } catch {
+      // Clipboard fallback ignored
+    }
+    setCopiedLinkUid(key);
+    setTimeout(() => {
+      setCopiedLinkUid((prev) => (prev === key ? null : prev));
+    }, 2000);
   };
 
   const pendingQueueCount =
@@ -1485,13 +1505,39 @@ export function AdminConsole({
 
                 {staffFeedback && (
                   <div
-                    className={`p-3 rounded-xl text-xs font-semibold ${
+                    className={`p-3 rounded-xl text-xs font-semibold space-y-2 ${
                       staffFeedback.ok
                         ? 'bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
                         : 'bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-red-900 dark:text-red-200'
                     }`}
                   >
-                    {staffFeedback.msg}
+                    <p>{staffFeedback.msg}</p>
+                    {staffFeedback.ok && (
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <a
+                          href="#/admin"
+                          data-testid="staff-created-admin-link"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#048A4B] hover:bg-[#036E3C] text-white text-[11px] font-semibold btn-snappy"
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Admin Console</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyAdminConsoleLink('staff-feedback')}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white/80 dark:bg-slate-900/80 text-emerald-900 dark:text-emerald-200 hover:bg-white text-[11px] font-semibold btn-snappy cursor-pointer"
+                        >
+                          {copiedLinkUid === 'staff-feedback' ? (
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>
+                            {copiedLinkUid === 'staff-feedback' ? 'Link Copied' : 'Copy Console Link'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1596,18 +1642,48 @@ export function AdminConsole({
                           {new Date(account.createdAt).toLocaleDateString()}
                         </td>
                         <td className="py-3 pl-3 text-right">
-                          {isAdmin && !isLockedMaster && !isSelf ? (
-                            <button
-                              type="button"
-                              aria-label={`Remove ${account.email}`}
-                              onClick={() => onDeleteUserAccount(account.uid)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/40 btn-snappy cursor-pointer"
-                            >
-                              <Trash2 className="h-4 w-4" aria-hidden="true" />
-                            </button>
-                          ) : (
-                            <span className="text-[11px] text-slate-400">—</span>
-                          )}
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {(account.role === 'admin' || account.role === 'moderator') && (
+                              <>
+                                <a
+                                  href="#/admin"
+                                  data-testid={`user-admin-link-${account.uid}`}
+                                  title="Admin Console link"
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[#048A4B] dark:text-emerald-400 hover:bg-[#048A4B] hover:text-white text-[11px] font-semibold btn-snappy whitespace-nowrap"
+                                >
+                                  <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+                                  <span>Console</span>
+                                </a>
+                                <button
+                                  type="button"
+                                  aria-label={`Copy Admin Console link for ${account.email}`}
+                                  title="Copy Admin Console URL"
+                                  onClick={() => handleCopyAdminConsoleLink(account.uid)}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-[#048A4B] hover:bg-emerald-50 dark:hover:bg-emerald-950/40 btn-snappy cursor-pointer"
+                                >
+                                  {copiedLinkUid === account.uid ? (
+                                    <Check className="h-3.5 w-3.5 text-[#048A4B]" aria-hidden="true" />
+                                  ) : (
+                                    <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  )}
+                                </button>
+                              </>
+                            )}
+                            {isAdmin && !isLockedMaster && !isSelf ? (
+                              <button
+                                type="button"
+                                aria-label={`Remove ${account.email}`}
+                                onClick={() => onDeleteUserAccount(account.uid)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/40 btn-snappy cursor-pointer"
+                              >
+                                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                              </button>
+                            ) : (
+                              account.role === 'user' && (
+                                <span className="text-[11px] text-slate-400">—</span>
+                              )
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );

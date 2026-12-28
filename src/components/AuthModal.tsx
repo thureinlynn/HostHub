@@ -13,7 +13,6 @@ import {
   X,
 } from 'lucide-react';
 import type { LanguageCode } from '../data/i18n';
-import { resendVerificationEmail } from '../firebase/authService';
 import { buildDiceBearHumanAvatar, isConsoleAuthorized } from '../storage/authAdapter';
 import type { UserAccount } from '../types/auth';
 import type { UserPointsSummary } from '../types/community';
@@ -81,12 +80,10 @@ export function AuthModal({
   const [showPassword, setShowPassword] = useState(false);
   const [loadingAction, setLoadingAction] = useState<'google' | 'email' | 'signout' | null>(null);
   const [error, setError] = useState('');
-  const [verifyMessage, setVerifyMessage] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
     setError('');
-    setVerifyMessage('');
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -150,20 +147,6 @@ export function AuthModal({
     }
   };
 
-  const handleResendVerification = async () => {
-    setVerifyMessage('');
-    const res = await resendVerificationEmail();
-    if (res.ok) {
-      setVerifyMessage(
-        isMm
-          ? 'အတည်ပြုအီးမေးလ် ပြန်လည်ပေးပို့ပြီးပါပြီ။ Inbox ကို စစ်ဆေးပါ။'
-          : 'Verification email sent! Check your inbox.',
-      );
-    } else if (res.error) {
-      setVerifyMessage(res.error);
-    }
-  };
-
   const roleLabel = currentUser?.isMasterAdmin
     ? 'Master Admin'
     : currentUser?.role === 'admin'
@@ -219,29 +202,12 @@ export function AuthModal({
               </span>
             </div>
 
-            {currentUser.provider === 'email' && currentUser.emailVerified === false && (
-              <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
-                <p>
-                  {isMm
-                    ? 'သင့်အီးမေးလ်ကို အတည်ပြုရန် Inbox ကို စစ်ဆေးပါ။'
-                    : 'Please verify your email address via the link sent to your inbox.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={handleResendVerification}
-                  className="font-semibold text-[#048A4B] dark:text-emerald-400 hover:underline cursor-pointer"
-                >
-                  {isMm ? 'အတည်ပြုအီးမေးလ် ပြန်ပို့ရန်' : 'Resend verification email'}
-                </button>
-                {verifyMessage && <p className="text-[11px] font-medium">{verifyMessage}</p>}
-              </div>
-            )}
-
             {hasConsoleAccess && (
-              <button
-                type="button"
+              <a
+                href="#/admin"
                 data-testid="profile-admin-console-btn"
-                onClick={() => {
+                onClick={(e) => {
+                  e.preventDefault();
                   onClose();
                   onOpenAdminConsole();
                 }}
@@ -249,7 +215,7 @@ export function AuthModal({
               >
                 <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
                 <span>Open Admin Console</span>
-              </button>
+              </a>
             )}
 
             <div className="grid grid-cols-2 gap-3">

@@ -42,7 +42,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isBootstrappedAdmin() || (
-        isEmailVerified() &&
+        isSignedIn() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
       );
@@ -50,7 +50,7 @@ service cloud.firestore {
 
     function isStaff() {
       return isBootstrappedAdmin() || (
-        isEmailVerified() &&
+        isSignedIn() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'moderator']
       );
@@ -204,14 +204,14 @@ service cloud.firestore {
       allow list: if isAdmin();
 
       allow create: if isValidId(userId) &&
-        isOwner(userId) &&
         isValidUserProfile(incoming()) &&
         incoming().uid == userId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          (isBootstrappedAdmin() && incoming().role in ['admin', 'user']) ||
-          (incoming().role == 'user' && (!('isMasterAdmin' in incoming()) || incoming().isMasterAdmin == false))
+          (isOwner(userId) && isBootstrappedAdmin() && incoming().role in ['admin', 'user']) ||
+          (isAdmin() && incoming().role in ['user', 'moderator', 'admin'] && (!('isMasterAdmin' in incoming()) || incoming().isMasterAdmin == false)) ||
+          (isOwner(userId) && incoming().role == 'user' && (!('isMasterAdmin' in incoming()) || incoming().isMasterAdmin == false))
         );
 
       allow update: if isValidId(userId) &&

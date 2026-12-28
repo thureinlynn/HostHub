@@ -32,6 +32,11 @@ function sanitizeId(raw: string): string {
   return cleaned || `id_${Date.now()}`;
 }
 
+function isPermissionDenied(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied');
+}
+
 // -----------------------------------------------------------------------------
 // User Favorites (Private subcollection under /users/{uid}/favorites)
 // -----------------------------------------------------------------------------
@@ -49,6 +54,12 @@ export async function fetchUserFavorites(uid: string): Promise<SavedFavorite[]> 
       };
     });
   } catch (error) {
+    if (isPermissionDenied(error)) {
+      console.warn(
+        `Favorites sync skipped on "${firebaseConfig.projectId}" (publish firestore.rules in Firebase Console).`,
+      );
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -123,6 +134,12 @@ export async function fetchUserPointEvents(uid: string): Promise<PointEvent[]> {
       };
     });
   } catch (error) {
+    if (isPermissionDenied(error)) {
+      console.warn(
+        `Points sync skipped on "${firebaseConfig.projectId}" (publish firestore.rules in Firebase Console).`,
+      );
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -168,8 +185,7 @@ export async function fetchPublicReviews(): Promise<Review[]> {
       };
     });
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+    if (isPermissionDenied(error)) {
       console.warn(
         `Public reviews sync skipped on "${firebaseConfig.projectId}" (publish firestore.rules in Firebase Console).`,
       );
@@ -226,8 +242,7 @@ export async function fetchPublicCustomListings(): Promise<Listing[]> {
     const snap = await getDocs(query(collection(db, 'custom_listings'), limit(200)));
     return snap.docs.map((d) => d.data() as Listing);
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+    if (isPermissionDenied(error)) {
       console.warn(
         `Public listings sync skipped on "${firebaseConfig.projectId}" (publish firestore.rules in Firebase Console).`,
       );
@@ -362,6 +377,12 @@ export async function fetchSuggestedEdits(isStaffUser: boolean): Promise<Suggest
       };
     });
   } catch (error) {
+    if (isPermissionDenied(error)) {
+      console.warn(
+        `Suggested edits sync skipped on "${firebaseConfig.projectId}" (publish firestore.rules in Firebase Console).`,
+      );
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -428,6 +449,12 @@ export async function fetchStateRequests(isStaffUser: boolean): Promise<StateDat
       };
     });
   } catch (error) {
+    if (isPermissionDenied(error)) {
+      console.warn(
+        `State requests sync skipped on "${firebaseConfig.projectId}" (publish firestore.rules in Firebase Console).`,
+      );
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }

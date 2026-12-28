@@ -315,12 +315,12 @@ export default function App() {
           setFavoriteCategories(remoteCats);
         }
 
-        const isStaff = isConsoleAuthorized(user);
+        const isStaffUser = isConsoleAuthorized(user);
         const [favsRes, pointsRes, editsRes, reqsRes, usersRes] = await Promise.allSettled([
           fetchUserFavorites(user.uid),
           fetchUserPointEvents(user.uid),
-          fetchSuggestedEdits(isStaff),
-          fetchStateRequests(isStaff),
+          fetchSuggestedEdits(isStaffUser),
+          fetchStateRequests(isStaffUser),
           user.role === 'admin' ? listUsersFromFirestore() : Promise.resolve([user]),
         ]);
 

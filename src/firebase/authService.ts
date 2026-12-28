@@ -2,7 +2,6 @@ import { initializeApp, deleteApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
   getAuth,
-  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -28,7 +27,6 @@ import {
   auth,
   db,
   firebaseConfig,
-  getConfiguredFirestore,
   googleProvider,
   handleFirestoreError,
   OperationType,
@@ -258,9 +256,8 @@ export async function ensureUserProfile(firebaseUser: FirebaseUser): Promise<{
     return { user: fallbackUser };
   } catch (error) {
     if (isPermissionDeniedError(error)) {
-      console.error(
-        `Firestore profile ${currentOp} denied for ${path} on project "${firebaseConfig.projectId}" (database: "${firebaseConfig.firestoreDatabaseId}"). Returning verified Auth session.`,
-        error,
+      console.warn(
+        `Firestore profile ${currentOp} skipped for ${path} on project "${firebaseConfig.projectId}" (database: "${firebaseConfig.firestoreDatabaseId}"). Publish firestore.rules in Firebase Console.`,
       );
       return {
         user: fallbackUser,
@@ -310,8 +307,6 @@ export async function signUpWithEmailFirebase(input: {
       displayName: displayName.slice(0, 80),
       photoURL: avatarUrl,
     });
-    // Send verification email asynchronously (do not block sign-up completion)
-    sendEmailVerification(credential.user).catch(() => {});
     const { user } = await ensureUserProfile(credential.user);
     return {
       user: {
@@ -346,18 +341,6 @@ export async function signInWithEmailFirebase(input: {
   }
 }
 
-export async function resendVerificationEmail(): Promise<{ ok: boolean; error?: string }> {
-  if (!auth.currentUser) {
-    return { ok: false, error: 'You are not signed in.' };
-  }
-  try {
-    await sendEmailVerification(auth.currentUser);
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: formatFirebaseAuthError(error) };
-  }
-}
-
 export async function signOutFirebase(): Promise<void> {
   await firebaseSignOut(auth);
 }
@@ -373,6 +356,12 @@ export async function listUsersFromFirestore(): Promise<UserAccount[]> {
       .map((d) => mapDocToUserAccount(d.id, d.data() as Record<string, unknown>))
       .sort((a, b) => rank[a.role] - rank[b.role] || b.createdAt.localeCompare(a.createdAt));
   } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      console.warn(
+        `Users list sync skipped on "${firebaseConfig.projectId}" (publish firestore.rules in Firebase Console).`,
+      );
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -400,46 +389,30 @@ export async function createStaffAccountInFirebase(input: {
   if (!auth.currentUser) {
     return { user: null, error: 'Please sign in as an admin before creating a staff account.' };
   }
-  if (!auth.currentUser.emailVerified) {
-    return {
-      user: null,
-      error: 'Please verify your admin email first (or sign in with Google) so Firestore allows creating staff accounts.',
-    };
-  }
 
   // Use an isolated secondary Firebase app so creating a staff account does not
   // sign out the currently logged-in admin.
   const secondaryName = `hosthub-staff-${Date.now()}`;
   const secondaryApp = initializeApp(firebaseConfig, secondaryName);
-  let step: 'auth' | 'profile_create' | 'role_promote' = 'auth';
+  let step: 'auth' | 'profile_create' = 'auth';
   try {
     const secondaryAuth = getAuth(secondaryApp);
-    const secondaryDb = getConfiguredFirestore(secondaryApp);
     const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
     const photoURL = buildDiceBearHumanAvatar(email);
     await updateProfile(cred.user, { displayName: displayName.slice(0, 80), photoURL });
-    await cred.user.getIdToken(true);
     const newUid = cred.user.uid;
+    await firebaseSignOut(secondaryAuth);
 
-    // 1. Create the new user's profile as themselves (role: 'user') so isOwner() passes.
+    // Save the new staff profile directly using the logged-in admin session (isAdmin() passes).
     step = 'profile_create';
-    await setDoc(doc(secondaryDb, 'users', newUid), {
+    await setDoc(doc(db, 'users', newUid), {
       uid: newUid,
       email,
       displayName: displayName.slice(0, 80),
       provider: 'email',
       photoURL,
-      role: 'user',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    sendEmailVerification(cred.user).catch(() => {});
-    await firebaseSignOut(secondaryAuth);
-
-    // 2. Promote role using the currently logged-in primary admin session (isAdmin() passes).
-    step = 'role_promote';
-    await updateDoc(doc(db, 'users', newUid), {
       role: input.role,
+      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
@@ -456,13 +429,9 @@ export async function createStaffAccountInFirebase(input: {
     };
   } catch (error) {
     if (isPermissionDeniedError(error)) {
-      const action =
-        step === 'role_promote'
-          ? `promote account to "${input.role}"`
-          : 'save new user profile';
       return {
         user: null,
-        error: `Firestore denied permission to ${action} on project "${firebaseConfig.projectId}" (database: "${firebaseConfig.firestoreDatabaseId}"). Publish the latest firestore.rules in Firebase Console → Firestore Database → Rules.`,
+        error: `Firestore denied permission to save new user profile on project "${firebaseConfig.projectId}" (database: "${firebaseConfig.firestoreDatabaseId}"). Publish the latest firestore.rules in Firebase Console → Firestore Database → Rules.`,
       };
     }
     return { user: null, error: formatFirebaseAuthError(error) };
