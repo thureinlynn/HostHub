@@ -44,11 +44,11 @@ export function classifyChatIntent(
   if (!q) return 'greeting';
 
   if (
-    /^(hi|hii|hey|heyy|hello|yo|sup|hiya|good morning|good afternoon|good evening|morning|evening|mingalabar|min ga la bar|မင်္ဂလာပါ|နေကောင်းလား|ဟယ်လို)(\s+(there|bot|ai|hosthub|friend|buddy|bro|sis))?$/.test(
+    /^(hi|hii|hiii|hey|heyy|hello|yo|sup|hiya|good morning|good afternoon|good evening|morning|evening|mingalabar|min ga la bar|မင်္ဂလာပါ|နေကောင်းလား|ဟယ်လို)(\s+(there|bot|ai|hosthub|friend|my friend|buddy|bro|sis|everyone|guys|all))?$/.test(
       q,
     ) ||
-    /^how are you( doing| today)?$/.test(q) ||
-    /^whats? up$/.test(q)
+    /^how are you( doing| today)?(\s+(bro|buddy|friend|my friend|bot|ai))?$/.test(q) ||
+    /^whats? up(\s+(bro|buddy|friend))?$/.test(q)
   ) {
     return 'greeting';
   }
@@ -86,13 +86,18 @@ export function classifyChatIntent(
     return 'howto';
   }
 
-  // Signals that the user is actually searching HostHub's US directory/community
-  const directorySignal =
-    /\b(mohinga|laphet|tea leaf|shan|noodle|restaurant|food|eat|dinner|lunch|breakfast|cafe|bakery|grocery|groceries|market|store|shop|lawyer|attorney|immigration|tps|asylum|visa|green card|legal|doctor|clinic|dental|dentist|vision|eye|hospital|health|tax|cpa|accounting|itin|real estate|realtor|house|apartment|rent|monastery|temple|pagoda|dhamma|faith|church|remittance|money|transfer|mechanic|auto|car|repair|beauty|salon|hair|education|school|tutor|youth|ngo|nonprofit|community|group|forum|post|phone|number|address|hours|open|near|where can i|find me|recommend a|ny|nyc|queens|brooklyn|elmhurst|manhattan|california|ca|texas|tx|indiana|in|fort wayne|indianapolis|maryland|md|ohio|oh|illinois|il|florida|fl|georgia|ga|washington|wa|minnesota|mn|nebraska|ne|massachusetts|ma|michigan|mi|colorado|co|pennsylvania|pa|north carolina|nc)\b|မုန့်ဟင်းခါး|စားသောက်ဆိုင်|ဆရာဝန်|ရှေ့နေ|ဘုန်းကြီးကျောင်း|ကားပြင်|ကုန်စုံ|ဖွင့်ချိန်|ဖုန်းနံပါတ်|လိပ်စာ/.test(
+  // Only mark as directory_search when user clearly intends to look up a Burmese/US service listing
+  const hasSpecificBurmeseDomain =
+    /\b(mohinga|laphet|tea leaf salad|shan noodle|ohn no khao swe|tps|asylum|immigration lawyer|green card|burmese doctor|myanmar doctor|burmese dentist|burmese lawyer|burmese restaurant|myanmar restaurant|burmese grocery|myanmar market|monastery|pagoda|dhamma|remittance|itin|hosthub listing|hosthub directory)\b|မုန့်ဟင်းခါး|မြန်မာဆိုင်|မြန်မာစားသောက်ဆိုင်|မြန်မာဆရာဝန်|မြန်မာရှေ့နေ|ဘုန်းကြီးကျောင်း|လိပ်စာ|ဖွင့်ချိန်/.test(
+      q,
+    );
+  const hasFindActionAndService =
+    /\b(find|search|where can i eat|where can i get|looking for|recommend|list|show me)\b/.test(q) &&
+    /\b(burmese|myanmar|restaurant|clinic|doctor|dentist|lawyer|attorney|monastery|temple|grocery|cpa|tax|realtor|auto repair|mechanic|salon|queens|brooklyn|elmhurst|manhattan|nyc|fort wayne|indianapolis|houston|dallas|fremont|los angeles|san francisco|bay area|maryland|ohio|indiana|texas|california)\b/.test(
       q,
     );
 
-  if (directorySignal) {
+  if (hasSpecificBurmeseDomain || hasFindActionAndService) {
     return 'directory_search';
   }
 
@@ -265,6 +270,102 @@ function addReciprocalRank(
   rankedIds.forEach((id, rank) => {
     rrfScores.set(id, (rrfScores.get(id) ?? 0) + weight / (k + rank + 1));
   });
+}
+
+/**
+ * Precision directory search for LLM tool calling.
+ * Respects explicit state/category filters strictly so unrelated categories
+ * (e.g. a realty group in Queens) never leak into food/legal/medical results.
+ */
+export function strictDirectorySearch(params: {
+  listings: RagListingContext[];
+  query: string;
+  state?: string;
+  category?: string;
+  limit?: number;
+}): RagListingContext[] {
+  const { listings, query, state, category, limit = 6 } = params;
+  if (listings.length === 0) return [];
+
+  const validCategoryIds = new Set<string>(CATEGORIES.map((c) => c.id));
+  const normCategory = category?.trim().toLowerCase() ?? '';
+  const normState = state?.trim().toUpperCase() ?? '';
+
+  let pool = listings;
+  if (normCategory && validCategoryIds.has(normCategory)) {
+    pool = pool.filter((l) => l.category === normCategory);
+  }
+  if (normState && normState !== 'ALL' && /^[A-Z]{2}$/.test(normState)) {
+    const stateMatches = pool.filter((l) => l.state.toUpperCase() === normState);
+    if (stateMatches.length > 0) {
+      pool = stateMatches;
+    } else {
+      return [];
+    }
+  }
+
+  const { keywords } = extractSearchConcepts(query);
+  const { expandedTerms } = resolveCityAliases(query);
+  const terms = Array.from(
+    new Set(
+      [...keywords, ...expandedTerms]
+        .map((t) => normalizeText(t))
+        .filter((t) => t.length >= 2 && t !== 'ny' && t !== 'ca' && t !== 'tx'),
+    ),
+  );
+
+  // If the LLM filtered cleanly by category/state with no extra words, return top rated in that exact slice
+  if (terms.length === 0 && (normCategory || (normState && normState !== 'ALL'))) {
+    return [...pool]
+      .sort((a, b) => Number(b.verified) - Number(a.verified) || b.avg_rating - a.avg_rating)
+      .slice(0, limit);
+  }
+
+  const docs = pool.map((l) => {
+    const cat = getCategoryMeta(l.category);
+    return normalizeText(
+      [
+        l.name_en,
+        l.name_mm ?? '',
+        l.city,
+        l.state,
+        l.address ?? '',
+        cat?.name_en ?? '',
+        cat?.name_mm ?? '',
+        l.tags.join(' '),
+        l.languages.join(' '),
+        (l.reviews_excerpt ?? []).join(' '),
+      ].join(' '),
+    );
+  });
+
+  const bm25 = computeBm25Scores(docs, terms);
+
+  return pool
+    .map((listing, idx) => {
+      const nameTags = normalizeText(
+        `${listing.name_en} ${listing.name_mm ?? ''} ${listing.tags.join(' ')}`,
+      );
+      const cityNorm = normalizeText(listing.city);
+      let bonus = 0;
+      for (const kw of keywords) {
+        if (nameTags.includes(kw)) bonus += 3;
+        if (cityNorm.includes(kw)) bonus += 1.5;
+      }
+      return {
+        listing,
+        score: bm25[idx] + bonus,
+      };
+    })
+    .filter((entry) => entry.score > 0.35)
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        Number(b.listing.verified) - Number(a.listing.verified) ||
+        b.listing.avg_rating - a.listing.avg_rating,
+    )
+    .slice(0, limit)
+    .map((entry) => entry.listing);
 }
 
 export function retrieveRagContext(params: {
@@ -647,20 +748,20 @@ export function buildGroundedRagFallback(params: {
 
   const isWebsiteHowTo =
     intent === 'howto' ||
-    /add.*business|create.*page|list.*business|how to use|how do i|hosthub|saved|favorite|group|forum|dark mode|theme|language|setting|profile|json|upload|attach|စာမျက်နှာ|လုပ်ငန်းထည့်|အသုံးပြု/.test(
+    /add (a |my )?business|create (a |my )?page|list (a |my )?business|hosthub|saved favorite|dark mode|light mode|upload json|attach json|community points|စာမျက်နှာ|လုပ်ငန်းထည့်|အသုံးပြု/.test(
       qLower,
     );
 
   let suggestedRoute: 'pages' | 'groups' | 'saved' | 'settings' | 'profile' | null = null;
-  if (/add.*business|create.*page|list.*business|pages|စာမျက်နှာ|လုပ်ငန်း/.test(qLower)) {
+  if (/add (a |my )?business|create (a |my )?page|list (a |my )?business|business page|စာမျက်နှာ|လုပ်ငန်း/.test(qLower)) {
     suggestedRoute = 'pages';
-  } else if (/group|forum|community post|discuss|ဂရု/.test(qLower)) {
+  } else if (/\b(community group|hosthub group|forum)\b|ဂရု/.test(qLower)) {
     suggestedRoute = 'groups';
-  } else if (/saved|favorite|bookmark|folder|သိမ်း/.test(qLower)) {
+  } else if (/\b(saved list|saved folder|saved favorite|bookmark)\b|သိမ်း/.test(qLower)) {
     suggestedRoute = 'saved';
-  } else if (/setting|theme|dark mode|language|ဆက်တင်/.test(qLower)) {
+  } else if (/\b(dark mode|light mode|hosthub settings|change language)\b|ဆက်တင်/.test(qLower)) {
     suggestedRoute = 'settings';
-  } else if (/profile|my page|points|ပရိုဖိုင်/.test(qLower)) {
+  } else if (/\b(my profile|community points|my business page)\b|ပရိုဖိုင်/.test(qLower)) {
     suggestedRoute = 'profile';
   }
 
@@ -749,6 +850,18 @@ export function buildGroundedRagFallback(params: {
     };
   }
 
+  if (intent === 'general') {
+    return {
+      answer: isMm
+        ? 'လက်ရှိ AI အဖြေပြန်ပေးရာမှာ ခဏနှောင့်နှေးနေပါတယ်။ ခဏနေမှ ပြန်မေးကြည့်ပေးပါ။'
+        : 'I ran into a brief hiccup reaching the AI right now. Please try sending that again in a moment.',
+      recommendedSlugs: [],
+      followUpQuestions: [],
+      suggestedRoute: null,
+      sources: [],
+    };
+  }
+
   const top = contextListings.slice(0, 3);
   if (top.length > 0) {
     sources.push('Listings');
@@ -810,20 +923,6 @@ export function buildGroundedRagFallback(params: {
         : ['How do I add my business page?'],
       suggestedRoute: 'groups',
       sources,
-    };
-  }
-
-  if (intent === 'general') {
-    return {
-      answer: isMm
-        ? 'လက်ရှိ အဖြေပြန်ပေးရာမှာ ခဏနှောင့်နှေးနေပါတယ်။ ခဏနေမှ ပြန်မေးကြည့်ပေးပါ — မြန်မာဝန်ဆောင်မှုတွေ၊ ကွန်မြူနတီ ဂရုတွေ ဒါမှမဟုတ် JSON အချက်အလက်တွေနဲ့ ပတ်သက်ပြီးလည်း တိုက်ရိုက် ရှာပေးနိုင်ပါတယ်။'
-        : 'I ran into a brief hiccup reaching the AI right now. Try sending that again in a moment, or ask me about Burmese services, community groups, or your JSON data.',
-      recommendedSlugs: [],
-      followUpQuestions: isMm
-        ? ['Queens မှာ မုန့်ဟင်းခါး ဘယ်ဆိုင်ကောင်းလဲ?', 'HostHub ဘယ်လိုသုံးရမလဲ?']
-        : ['Where can I eat mohinga in Queens?', 'How do I add my business page?'],
-      suggestedRoute: null,
-      sources: [],
     };
   }
 

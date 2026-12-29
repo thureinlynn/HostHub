@@ -20,7 +20,12 @@ import {
   looksLikeJsonInput,
   retrieveJsonChunks,
 } from './jsonKnowledge';
-import { buildGroundedRagFallback, classifyChatIntent, retrieveRagContext } from './rag';
+import {
+  buildGroundedRagFallback,
+  classifyChatIntent,
+  retrieveRagContext,
+  strictDirectorySearch,
+} from './rag';
 
 const ALL_SEED = [...NY_SEED_LISTINGS, ...OTHER_STATES_SEED_LISTINGS];
 
@@ -174,5 +179,76 @@ test('buildGroundedRagFallback gives warm natural replies without dumping listin
   assert.deepEqual(identity.recommendedSlugs, []);
   assert.deepEqual(identity.sources, []);
   assert.ok(identity.answer.includes('HostHub AI'));
+});
+
+test('strictDirectorySearch respects category and state filters with zero cross-category leaks', () => {
+  const catalog = ALL_SEED.map((l) => ({
+    id: l.id,
+    slug: l.slug,
+    name_en: l.name_en,
+    name_mm: l.name_mm,
+    category: l.category,
+    state: l.state,
+    city: l.city,
+    address: l.address,
+    phone: l.phone,
+    website: l.website,
+    hours: l.hours,
+    languages: l.languages,
+    tags: l.tags,
+    verified: l.verified,
+    avg_rating: l.avg_rating,
+    review_count: l.review_count,
+  }));
+
+  const mohingaFood = strictDirectorySearch({
+    listings: catalog,
+    query: 'mohinga Queens',
+    state: 'NY',
+    category: 'food',
+    limit: 6,
+  });
+  assert.ok(mohingaFood.length > 0);
+  assert.ok(mohingaFood.every((l) => l.category === 'food' && l.state === 'NY'));
+  assert.ok(!mohingaFood.some((l) => l.name_en.toLowerCase().includes('realty')));
+
+  const legalNy = strictDirectorySearch({
+    listings: catalog,
+    query: 'TPS lawyer',
+    state: 'NY',
+    category: 'legal-immigration',
+    limit: 6,
+  });
+  assert.ok(legalNy.length > 0);
+  assert.ok(legalNy.every((l) => l.category === 'legal-immigration' && l.state === 'NY'));
+});
+
+test('everyday chat queries never trigger directory listings or how-to spam', () => {
+  const everyday = [
+    'how do I cook fried rice?',
+    'what car should I buy?',
+    'where can I buy an iPhone?',
+    'my house is cold',
+    'write a birthday post for my mom',
+    'give me a phone number format example',
+    'hello my friend',
+    'what food is good for energy?',
+    'my neighbor opened a new shop',
+  ];
+
+  for (const q of everyday) {
+    const intent = classifyChatIntent(q, false);
+    assert.notEqual(intent, 'directory_search', `unexpected directory_search for "${q}"`);
+
+    const fallback = buildGroundedRagFallback({
+      query: q,
+      language: 'en',
+      selectedState: 'ALL',
+      contextListings: [],
+      matchedGroups: [],
+    });
+    assert.deepEqual(fallback.recommendedSlugs, [], `unexpected cards for "${q}"`);
+    assert.deepEqual(fallback.sources, [], `unexpected sources for "${q}"`);
+  }
 });
 

@@ -23,6 +23,73 @@ import type { RagTurnMessage } from '../types/rag';
 
 const MASCOT_IMAGE_URL = '/assets/aistudio/Gemini_Generated_Image_6ee166e87bed247a_44e03d91.png';
 
+function renderInlineFormatting(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-slate-900 dark:text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="px-1 py-0.5 rounded bg-slate-200/75 dark:bg-slate-700/80 text-[11px] font-mono"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function renderFormattedMessage(content: string) {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  return (
+    <div className="space-y-1.5">
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trim();
+        if (!line) {
+          return <div key={idx} className="h-1" />;
+        }
+        const headingMatch = line.match(/^#{1,4}\s+(.+)$/);
+        if (headingMatch) {
+          return (
+            <p key={idx} className="font-semibold text-slate-900 dark:text-white pt-1">
+              {renderInlineFormatting(headingMatch[1])}
+            </p>
+          );
+        }
+        const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
+        if (bulletMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-1">
+              <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-[#048A4B] shrink-0" />
+              <p className="min-w-0 flex-1">{renderInlineFormatting(bulletMatch[1])}</p>
+            </div>
+          );
+        }
+        const numberedMatch = line.match(/^(\d+\.)\s+(.+)$/);
+        if (numberedMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-1.5 pl-1">
+              <span className="font-semibold text-[#048A4B] dark:text-emerald-400 shrink-0 tabular-nums">
+                {numberedMatch[1]}
+              </span>
+              <p className="min-w-0 flex-1">{renderInlineFormatting(numberedMatch[2])}</p>
+            </div>
+          );
+        }
+        return <p key={idx}>{renderInlineFormatting(line)}</p>;
+      })}
+    </div>
+  );
+}
+
 interface AiSearchPanelProps {
   open: boolean;
   turns: RagTurnMessage[];
@@ -197,7 +264,13 @@ export function AiSearchPanel({
                 <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#048A4B] dark:text-emerald-400">
                   <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span>
-                    RAG · {retrievedCount > 0 ? `${retrievedCount} matched` : `${totalIndexedCount} indexed`}
+                    {retrievedCount > 0
+                      ? isMm
+                        ? `${retrievedCount} ခု တွေ့ရှိ`
+                        : `${retrievedCount} matched in directory`
+                      : isMm
+                        ? 'မေးချင်တာ အကုန်မေးလို့ရပါတယ်'
+                        : 'Ask anything · Smart AI chat'}
                   </span>
                 </p>
               </div>
@@ -248,8 +321,8 @@ export function AiSearchPanel({
                     </p>
                     <p>
                       {isMm
-                        ? 'အမေရိကန်တစ်ဝှမ်းရှိ မြန်မာစားသောက်ဆိုင်များ၊ ဆရာဝန်များ၊ ရှေ့နေများ၊ ဘုန်းကြီးကျောင်းများနှင့် HostHub အသုံးပြုပုံများကို မေးမြန်းနိုင်ပါတယ်။'
-                        : 'Ask me about Burmese restaurants, doctors, immigration lawyers, monasteries, groups, or how HostHub works.'}
+                        ? 'သိချင်တဲ့ အထွေထွေမေးခွန်းတွေ၊ ဘာသာပြန်တာတွေ၊ အကြံဉာဏ်တွေ မေးလို့ရသလို အမေရိကန်တစ်ဝှမ်းက မြန်မာဆိုင်တွေနဲ့ ဝန်ဆောင်မှုတွေကိုလည်း ရှာဖွေပေးနိုင်ပါတယ်။'
+                        : 'Ask me anything—everyday questions, writing, translations, or advice—and whenever you want Burmese places or services in the US, I’ll look them up for you.'}
                     </p>
                   </div>
                 </div>
@@ -301,7 +374,7 @@ export function AiSearchPanel({
               return (
                 <div key={`a-${idx}`} className="space-y-2.5">
                   <div className="rounded-2xl rounded-tl-sm bg-slate-50/90 dark:bg-slate-800/75 border border-slate-200/80 dark:border-slate-700/80 px-3.5 py-3 text-xs sm:text-[13px] text-slate-800 dark:text-slate-100 leading-relaxed space-y-2">
-                    <div className="whitespace-pre-line">{turn.content}</div>
+                    <div>{renderFormattedMessage(turn.content)}</div>
                     <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/50 dark:border-slate-700/50 text-[10px] text-slate-500 dark:text-slate-400">
                       <span className="truncate">
                         {turn.sources && turn.sources.length > 0 ? turn.sources.join(' · ') : ''}
@@ -450,11 +523,7 @@ export function AiSearchPanel({
                 className="rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-emerald-900 dark:text-emerald-200"
               >
                 <div className="h-4 w-4 rounded-full border-2 border-[#048A4B]/30 border-t-[#048A4B] animate-spin shrink-0" />
-                <span>
-                  {isMm
-                    ? 'HostHub ဝန်ဆောင်မှုများကို AI ဖြင့် ရှာဖွေနေသည်...'
-                    : 'Searching HostHub directory & guides...'}
-                </span>
+                <span>{isMm ? 'စဉ်းစားနေပါသည်...' : 'Thinking...'}</span>
               </div>
             )}
 

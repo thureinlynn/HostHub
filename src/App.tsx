@@ -1233,14 +1233,63 @@ export default function App() {
         limit: 12,
       });
 
-      setAiRetrievedCount(
-        matchedListings.length + matchedPosts.length + matchedJsonChunks.length,
-      );
+      setAiRetrievedCount(0);
       const websiteKnowledge = buildWebsiteKnowledgeSummary(
         mergedAllListings.length,
         effectiveStates,
       );
       const behaviorSummary = buildBehaviorSummary(behaviorProfile);
+
+      // Build compact full catalog so the generative LLM decides when to search via tool calling
+      const reviewsByListingId = new Map<string, string[]>();
+      for (const rev of reviews) {
+        if (!rev.comment) continue;
+        const arr = reviewsByListingId.get(rev.listing_id) ?? [];
+        if (arr.length < 2) {
+          arr.push(`${rev.rating}/5 by ${rev.author_name}: "${rev.comment.slice(0, 120)}"`);
+          reviewsByListingId.set(rev.listing_id, arr);
+        }
+      }
+      const catalogListings = mergedAllListings.slice(0, 250).map((l) => ({
+        id: l.id,
+        slug: l.slug,
+        name_en: l.name_en,
+        name_mm: l.name_mm,
+        category: l.category,
+        state: l.state,
+        city: l.city,
+        address: l.address,
+        phone: l.phone,
+        website: l.website,
+        hours: l.hours,
+        languages: l.languages,
+        tags: l.tags,
+        verified: l.verified,
+        avg_rating: l.avg_rating,
+        review_count: l.review_count,
+        reviews_excerpt: reviewsByListingId.get(l.id) ?? [],
+      }));
+      const groupNameMap = new Map(allGroups.map((g) => [g.id, g.nameEn]));
+      const catalogGroups = allGroups.slice(0, 40).map((g) => ({
+        id: g.id,
+        nameEn: g.nameEn,
+        nameMm: g.nameMm,
+        descriptionEn: g.descriptionEn,
+        recentTopics: [],
+      }));
+      const catalogPosts = groupPosts.slice(0, 80).map((p) => ({
+        id: p.id,
+        groupId: p.groupId,
+        groupName: groupNameMap.get(p.groupId) ?? 'Community',
+        authorName: p.authorName,
+        excerpt: p.content.slice(0, 160),
+        tags: p.topic ? [p.topic] : [],
+        likesCount: p.likedBy.length,
+      }));
+      const allJsonChunks =
+        matchedJsonChunks.length > 0
+          ? matchedJsonChunks
+          : aiJsonDocs.flatMap((doc) => doc.chunks).slice(0, 12);
 
       const pushLocalFallbackTurn = () => {
         const local = buildGroundedRagFallback({
@@ -1250,8 +1299,9 @@ export default function App() {
           contextListings: matchedListings,
           matchedGroups,
           matchedPosts,
-          matchedJsonChunks,
+          matchedJsonChunks: allJsonChunks,
         });
+        setAiRetrievedCount(local.recommendedSlugs.length);
         const assistantTurn: RagTurnMessage = {
           role: 'assistant',
           content: local.answer,
@@ -1276,13 +1326,16 @@ export default function App() {
             intent,
             selectedState,
             language,
+            catalogListings,
+            catalogGroups,
+            catalogPosts,
             contextListings: matchedListings,
             matchedGroups,
             matchedPosts,
-            jsonKnowledge: matchedJsonChunks,
+            jsonKnowledge: allJsonChunks,
             behaviorProfile: behaviorSummary,
             websiteKnowledge,
-            conversationHistory: priorTurns.slice(-10).map((m) => ({
+            conversationHistory: priorTurns.slice(-12).map((m) => ({
               role: m.role,
               content: m.content,
             })),
@@ -1301,6 +1354,7 @@ export default function App() {
           return;
         }
 
+        setAiRetrievedCount(payload.retrievedCount ?? 0);
         const assistantTurn: RagTurnMessage = {
           role: 'assistant',
           content: payload.answer,
@@ -1308,7 +1362,7 @@ export default function App() {
           followUpQuestions: payload.followUpQuestions ?? [],
           suggestedRoute: payload.suggestedRoute ?? null,
           sources: payload.sources ?? [],
-          model: payload.model || 'HostHub Hybrid RAG',
+          model: payload.model || 'Gemini Lite',
           queryText: question,
           feedback: null,
         };
@@ -1317,7 +1371,7 @@ export default function App() {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
         }
-        // Gracefully answer with the local Hybrid BM25 + RRF + JSON RAG engine on network drop
+        // Gracefully answer with conservative local fallback on network drop
         pushLocalFallbackTurn();
       } finally {
         if (aiAbortRef.current === controller) {
