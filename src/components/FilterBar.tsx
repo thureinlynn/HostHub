@@ -1,5 +1,6 @@
-import { Bookmark, CheckCircle2, Download } from 'lucide-react';
+import { Bookmark, CheckCircle2, Download, LayoutGrid } from 'lucide-react';
 import { CATEGORIES } from '../data/categories';
+import { getCategoryTheme } from '../data/categoryThemes';
 import { UI_COPY, type LanguageCode } from '../data/i18n';
 import type { CategoryId, SortOption } from '../types/listing';
 
@@ -37,7 +38,7 @@ export function FilterBar({
 
   return (
     <div className="liquid-glass rounded-2xl p-4 sm:p-5 space-y-4">
-      {/* Category Chips */}
+      {/* Category Chips with Icons & Category Themes */}
       <div
         role="group"
         aria-label="Service Categories"
@@ -46,31 +47,41 @@ export function FilterBar({
         <button
           type="button"
           onClick={() => onCategoryChange('all')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-semibold border btn-snappy whitespace-nowrap shrink-0 cursor-pointer ${
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border btn-snappy whitespace-nowrap shrink-0 cursor-pointer ${
             selectedCategory === 'all'
               ? 'bg-[#048A4B] border-[#048A4B] text-white shadow-xs'
-              : 'bg-white/80 dark:bg-slate-800/80 border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+              : 'bg-white/85 dark:bg-slate-800/80 border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
           }`}
         >
-          {t.allCategories}
+          <LayoutGrid
+            className={`h-3.5 w-3.5 shrink-0 ${selectedCategory === 'all' ? 'text-white' : 'text-[#048A4B] dark:text-emerald-400'}`}
+            aria-hidden="true"
+          />
+          <span>{t.allCategories}</span>
         </button>
 
         {CATEGORIES.map((cat) => {
           const isActive = selectedCategory === cat.id;
           const count = categoryCounts[cat.id] ?? 0;
+          const theme = getCategoryTheme(cat.id);
+          const Icon = theme.icon;
           return (
             <button
               key={cat.id}
               type="button"
               onClick={() => onCategoryChange(cat.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-medium border btn-snappy whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border btn-snappy whitespace-nowrap shrink-0 cursor-pointer ${
                 isActive
-                  ? 'bg-[#048A4B] border-[#048A4B] text-white font-semibold shadow-xs'
-                  : 'bg-white/80 dark:bg-slate-800/80 border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+                  ? `${theme.activeChip} font-semibold`
+                  : `bg-white/85 dark:bg-slate-800/80 border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-200 ${theme.inactiveChipHover}`
               }`}
             >
+              <Icon
+                className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-white' : theme.iconColor}`}
+                aria-hidden="true"
+              />
               <span>{isMm ? cat.name_mm : cat.name_en}</span>
-              <span className={`ml-1.5 tabular-nums ${isActive ? 'text-emerald-100' : 'text-slate-400 dark:text-slate-400'}`}>
+              <span className={`ml-0.5 tabular-nums ${isActive ? 'text-white/85' : 'text-slate-400 dark:text-slate-400'}`}>
                 {count}
               </span>
             </button>

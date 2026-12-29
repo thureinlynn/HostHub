@@ -17,12 +17,14 @@ import {
   ThumbsUp,
 } from 'lucide-react';
 import { getCategoryMeta } from '../data/categories';
+import { getCategoryTheme } from '../data/categoryThemes';
 import { UI_COPY, type LanguageCode } from '../data/i18n';
 import { buildDetailHash } from '../routing/hashRouter';
 import { getSimilarListings } from '../search/ranking';
 import type { UserAccount } from '../types/auth';
 import type { Review, SuggestedEdit } from '../types/community';
 import type { Listing } from '../types/listing';
+import { CategoryIllustration } from './CategoryIllustration';
 import { UserAvatar } from './UserAvatar';
 
 interface ListingDetailProps {
@@ -93,6 +95,8 @@ export function ListingDetail({
   );
 
   const categoryMeta = getCategoryMeta(listing.category);
+  const theme = getCategoryTheme(listing.category);
+  const CategoryIcon = theme.icon;
   const t = UI_COPY[language];
   const isMm = language === 'mm';
   const isSaved = Boolean(savedCategory);
@@ -210,7 +214,7 @@ export function ListingDetail({
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border text-xs font-semibold btn-snappy cursor-pointer ${
               isSaved
                 ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
-                : 'bg-[#048A4B] border-[#048A4B] text-white'
+                : `${theme.primaryBtn} border-transparent`
             }`}
           >
             <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-amber-500 text-amber-600' : ''}`} aria-hidden="true" />
@@ -222,33 +226,51 @@ export function ListingDetail({
       {/* Main 2-Column Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         <div className="lg:col-span-7 space-y-8">
-          <section className="liquid-glass rounded-2xl p-6 sm:p-7">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-semibold text-slate-800 dark:text-slate-200">
+          <section
+            data-testid="detail-hero-card"
+            data-category={listing.category}
+            className={`bg-white dark:bg-slate-900 rounded-2xl border shadow-xs overflow-hidden ${theme.detailRing}`}
+          >
+            {/* Category-Themed Flat / Material Illustration Hero Banner */}
+            <div className={`relative h-56 sm:h-64 w-full overflow-hidden ${theme.bannerBg}`}>
+              <CategoryIllustration categoryId={listing.category} />
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t ${theme.detailScrim}`}
+              />
+              <div
+                className={`absolute bottom-4 left-5 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl shadow-sm text-xs font-semibold ${theme.iconBadge} bg-white/95 dark:bg-slate-900/90 backdrop-blur-xs`}
+              >
+                <CategoryIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
                   {isMm ? (categoryMeta?.name_mm ?? listing.category) : (categoryMeta?.name_en ?? listing.category)}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {listing.city}, {listing.state}
-                </span>
               </div>
-
-              {listing.verified ? (
-                <span className="inline-flex items-center gap-1 text-[#048A4B] dark:text-emerald-400 font-semibold">
-                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  <span>Verified Listing</span>
-                </span>
-              ) : (
-                <span className="text-amber-800 dark:text-amber-400 font-semibold">
-                  {listing.is_sample ? 'Sample Placeholder · Unverified' : 'Community Unverified'}
-                </span>
-              )}
             </div>
 
-            <h1 className="mt-3 font-display text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-              {isMm && listing.name_mm ? listing.name_mm : listing.name_en}
-            </h1>
+            <div className="p-6 sm:p-7">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className={`font-semibold ${theme.kickerText}`}>
+                    {listing.city}, {listing.state}
+                  </span>
+                </div>
+
+                {listing.verified ? (
+                  <span className="inline-flex items-center gap-1 text-[#048A4B] dark:text-emerald-400 font-semibold">
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    <span>Verified Listing</span>
+                  </span>
+                ) : (
+                  <span className="text-amber-800 dark:text-amber-400 font-semibold">
+                    {listing.is_sample ? 'Sample Placeholder · Unverified' : 'Community Unverified'}
+                  </span>
+                )}
+              </div>
+
+              <h1 className="mt-2.5 font-display text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                {isMm && listing.name_mm ? listing.name_mm : listing.name_en}
+              </h1>
             {listing.name_mm && (
               <p className="mt-1.5 text-base sm:text-lg text-slate-600 dark:text-slate-300 font-medium">
                 {isMm ? listing.name_en : listing.name_mm}
@@ -331,7 +353,7 @@ export function ListingDetail({
                   {listing.phone && (
                     <a
                       href={`tel:${listing.phone.replace(/[^\d+]/g, '')}`}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#048A4B] hover:bg-[#036E3C] text-white text-xs font-semibold btn-snappy whitespace-nowrap"
+                      className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold btn-snappy whitespace-nowrap ${theme.primaryBtn}`}
                     >
                       <Phone className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Call {listing.phone}</span>
@@ -413,6 +435,7 @@ export function ListingDetail({
                   <span>Suggest Edit or Correction (+15 pts)</span>
                 </button>
               </div>
+            </div>
             </div>
           </section>
 

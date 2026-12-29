@@ -41,8 +41,17 @@ export function createMemoryStorage(): StorageLike {
 }
 
 function getDefaultStorage(): StorageLike {
-  if (typeof window !== 'undefined' && window.localStorage) {
-    return window.localStorage;
+  if (typeof window !== 'undefined') {
+    try {
+      if (window.localStorage) {
+        const probeKey = '__hosthub_probe__';
+        window.localStorage.setItem(probeKey, '1');
+        window.localStorage.removeItem(probeKey);
+        return window.localStorage;
+      }
+    } catch {
+      return createMemoryStorage();
+    }
   }
   return createMemoryStorage();
 }
@@ -65,7 +74,11 @@ export class LocalStorageRepository implements HostHubRepository {
   }
 
   private writeJson<T>(key: string, value: T): void {
-    this.storage.setItem(key, JSON.stringify(value));
+    try {
+      this.storage.setItem(key, JSON.stringify(value));
+    } catch {
+      // ignore quota/security errors gracefully
+    }
   }
 
   private recordPoints(action: keyof typeof POINT_VALUES, targetId: string): UserPointsSummary {

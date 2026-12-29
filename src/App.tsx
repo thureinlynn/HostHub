@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
 import { AddImportModal } from './components/AddImportModal';
 import { AdminConsole } from './components/AdminConsole';
+import { AiSearchPanel } from './components/AiSearchPanel';
 import { AuthModal } from './components/AuthModal';
 import { BusinessPageModal } from './components/BusinessPageModal';
 import { ExploreVisuals } from './components/ExploreVisuals';
@@ -91,6 +92,7 @@ import {
 import { STATES_SEED } from './data/statesSeed';
 import { navigateToHash, parseHashRoute, type AppRoute } from './routing/hashRouter';
 import { searchListings } from './search/engine';
+import { buildWebsiteKnowledgeSummary, retrieveRagContext } from './search/rag';
 import { isConsoleAuthorized } from './storage/authAdapter';
 import { defaultRepository } from './storage/localStorageRepository';
 import { computeUserPointsSummary } from './storage/points';
@@ -98,6 +100,7 @@ import type { AiTrainingConfig } from './types/aiTraining';
 import type { SavedFavorite, UserAccount, UserRole } from './types/auth';
 import type { Review, SuggestedEdit, UserPointsSummary } from './types/community';
 import type { CategoryId, Listing, SearchFilters, SortOption } from './types/listing';
+import type { RagSearchResponse, RagTurnMessage } from './types/rag';
 import type { StateDataRequest, StateInfo } from './types/state';
 
 const THEME_STORAGE_KEY = 'hosthub_theme_v1';
@@ -107,14 +110,22 @@ const PAGE_SIZE = 20;
 
 function readInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'light';
-  const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-  return stored === 'dark' ? 'dark' : 'light';
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
 }
 
 function readInitialLanguage(): LanguageCode {
   if (typeof window === 'undefined') return 'en';
-  const stored = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
-  return stored === 'mm' ? 'mm' : 'en';
+  try {
+    const stored = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+    return stored === 'mm' ? 'mm' : 'en';
+  } catch {
+    return 'en';
+  }
 }
 
 function downloadJsonFile(filename: string, payload: unknown): void {
@@ -203,8 +214,12 @@ export default function App() {
   const [suggestEditListing, setSuggestEditListing] = useState<Listing | null>(null);
   const [introGuideOpen, setIntroGuideOpen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    const seen = window.localStorage.getItem(INTRO_SEEN_STORAGE_KEY) === 'true';
-    return shouldShowIntroGuide(seen, window.location.search);
+    try {
+      const seen = window.localStorage.getItem(INTRO_SEEN_STORAGE_KEY) === 'true';
+      return shouldShowIntroGuide(seen, window.location.search);
+    } catch {
+      return false;
+    }
   });
 
   // Groups Forum state (preset + Firestore custom groups, posts, threaded comments, notifications)
@@ -224,18 +239,34 @@ export default function App() {
     }
   });
 
+  // Integrated RAG AI Search state
+  const [aiPopupOpen, setAiPopupOpen] = useState(false);
+  const [aiTurns, setAiTurns] = useState<RagTurnMessage[]>([]);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiRetrievedCount, setAiRetrievedCount] = useState(0);
+  const aiAbortRef = useRef<AbortController | null>(null);
+
   const t = UI_COPY[language];
   const isMm = language === 'mm';
 
   // Sync theme class on <html>
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage restrictions in embedded contexts
+    }
   }, [theme]);
 
   // Persist language choice
   useEffect(() => {
-    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+    try {
+      window.localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+    } catch {
+      // ignore storage restrictions in embedded contexts
+    }
   }, [language]);
 
   // Hash routing sync
@@ -516,6 +547,7 @@ export default function App() {
   }, [route, mergedAllListings]);
 
   const handleNavigate = useCallback((hash: string) => {
+    setAiPopupOpen(false);
     navigateToHash(hash);
     setRoute(parseHashRoute(hash));
   }, []);
@@ -977,6 +1009,130 @@ export default function App() {
     for (const g of customGroups) map.set(g.id, g);
     return Array.from(map.values());
   }, [customGroups]);
+
+  const listingsBySlug = useMemo(() => {
+    const map = new Map<string, Listing>();
+    for (const item of mergedAllListings) {
+      map.set(item.slug, item);
+    }
+    return map;
+  }, [mergedAllListings]);
+
+  const handleDismissAiPopup = useCallback(() => {
+    setAiPopupOpen(false);
+  }, []);
+
+  const handleResetAiChat = useCallback(() => {
+    if (aiAbortRef.current) {
+      aiAbortRef.current.abort();
+      aiAbortRef.current = null;
+    }
+    setAiTurns([]);
+    setAiLoading(false);
+    setAiError('');
+    setAiRetrievedCount(0);
+  }, []);
+
+  const handleAskAiSearch = useCallback(
+    async (rawQuestion: string, isFollowUp = false) => {
+      const question = rawQuestion.trim();
+      if (!question) return;
+
+      if (aiAbortRef.current) {
+        aiAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      aiAbortRef.current = controller;
+
+      const priorTurns = isFollowUp ? aiTurns : [];
+      const nextTurns: RagTurnMessage[] = [
+        ...priorTurns,
+        { role: 'user', content: question },
+      ];
+      setAiPopupOpen(true);
+      setAiTurns(nextTurns);
+      setAiLoading(true);
+      setAiError('');
+
+      const retrievalQuery = isFollowUp
+        ? `${priorTurns[0]?.content ?? ''} ${question}`.trim()
+        : question;
+
+      const { matchedListings, matchedGroups } = retrieveRagContext({
+        query: retrievalQuery,
+        selectedState,
+        listings: mergedAllListings,
+        reviews,
+        groups: allGroups,
+        groupPosts,
+        aiTraining,
+        limit: 12,
+      });
+
+      setAiRetrievedCount(matchedListings.length);
+      const websiteKnowledge = buildWebsiteKnowledgeSummary(
+        mergedAllListings.length,
+        effectiveStates,
+      );
+
+      try {
+        const response = await fetch('/api/ai/rag-search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            query: question,
+            selectedState,
+            language,
+            contextListings: matchedListings,
+            matchedGroups,
+            websiteKnowledge,
+            conversationHistory: priorTurns.slice(-4).map((m) => ({
+              role: m.role,
+              content: m.content,
+            })),
+          }),
+        });
+
+        const payload = (await response.json()) as Partial<RagSearchResponse> & { error?: string };
+        if (!response.ok || payload.error) {
+          throw new Error(payload.error || 'Unable to reach HostHub AI Search.');
+        }
+
+        const assistantTurn: RagTurnMessage = {
+          role: 'assistant',
+          content: payload.answer || 'No answer was returned.',
+          recommendedSlugs: payload.recommendedSlugs ?? [],
+          followUpQuestions: payload.followUpQuestions ?? [],
+          suggestedRoute: payload.suggestedRoute ?? null,
+        };
+        setAiTurns((prev) => [...prev, assistantTurn]);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        const message =
+          err instanceof Error ? err.message : 'HostHub AI Search could not complete the request.';
+        setAiError(message);
+      } finally {
+        if (aiAbortRef.current === controller) {
+          aiAbortRef.current = null;
+          setAiLoading(false);
+        }
+      }
+    },
+    [
+      aiTurns,
+      selectedState,
+      mergedAllListings,
+      reviews,
+      allGroups,
+      groupPosts,
+      aiTraining,
+      effectiveStates,
+      language,
+    ],
+  );
 
   const activeGroupRouteId =
     route.view === 'groups' && route.groupId ? route.groupId : selectedGroupId;
@@ -1463,7 +1619,9 @@ export default function App() {
               preloadedSuggestions={preloadedSuggestions}
               onQueryChange={(q) => setFilters((prev) => ({ ...prev, query: q }))}
               onStateChange={handleStateChange}
-              onSearchSubmit={scrollToResults}
+              onAskAiSearch={(q) => handleAskAiSearch(q, false)}
+              onOpenAiPopup={() => setAiPopupOpen(true)}
+              onScrollToResults={scrollToResults}
               onNavigate={handleNavigate}
             />
 
@@ -1812,6 +1970,22 @@ export default function App() {
             // Ignore storage quota errors
           }
         }}
+      />
+
+      <AiSearchPanel
+        open={aiPopupOpen}
+        turns={aiTurns}
+        loading={aiLoading}
+        error={aiError}
+        language={language}
+        listingsBySlug={listingsBySlug}
+        retrievedCount={aiRetrievedCount}
+        totalIndexedCount={mergedAllListings.length}
+        onToggle={() => setAiPopupOpen((prev) => !prev)}
+        onAskFollowUp={(q) => handleAskAiSearch(q, aiTurns.length > 0)}
+        onNavigate={handleNavigate}
+        onReset={handleResetAiChat}
+        onClose={handleDismissAiPopup}
       />
 
       <OfflineIndicator language={language} />

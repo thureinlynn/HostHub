@@ -3,6 +3,7 @@ import type { Listing, SearchFilters } from '../types/listing';
 import { computeListingQueryMatch, getDidYouMeanSuggestions } from './fuzzy';
 import { resolveCityAliases } from './normalize';
 import { computeWeightedScore, sortScoredListings, type ScoredListing } from './ranking';
+import { extractSearchConcepts } from './rag';
 
 export interface SearchResultBundle {
   results: ScoredListing[];
@@ -17,7 +18,9 @@ export function searchListings(
   nowMs: number = Date.now(),
   aiTraining?: AiTrainingConfig,
 ): SearchResultBundle {
-  const trimmedQuery = filters.query.trim();
+  const rawTrimmed = filters.query.trim();
+  const { cleanedQuery } = extractSearchConcepts(rawTrimmed);
+  const trimmedQuery = cleanedQuery || rawTrimmed;
   const { normalizedHint, expandedTerms, tokens, hasCityAlias } = resolveCityAliases(
     trimmedQuery,
     aiTraining?.synonyms ?? [],

@@ -5,6 +5,8 @@
   --font-display: "Plus Jakarta Sans", "Noto Sans Myanmar", system-ui, sans-serif;
   --font-sans: "DM Sans", "Noto Sans Myanmar", system-ui, sans-serif;
   --font-fancy: "Fraunces", "Noto Sans Myanmar", Georgia, serif;
+  --font-logo: "Outfit", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-roboto: "Roboto", "Noto Sans Myanmar", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
   --color-hub-green: #048A4B;
@@ -111,6 +113,14 @@
 
   .font-fancy {
     font-family: var(--font-fancy);
+  }
+
+  .font-logo {
+    font-family: var(--font-logo);
+  }
+
+  .font-roboto {
+    font-family: var(--font-roboto);
   }
 
   @keyframes caretBlink {

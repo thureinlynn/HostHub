@@ -36,14 +36,29 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <p className="text-xs text-slate-600 dark:text-slate-300 break-words">
               {this.state.message}
             </p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#048A4B] hover:bg-[#036E3C] text-white text-sm font-semibold cursor-pointer"
-            >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              <span>Reload HostHub</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window.__HOSTHUB_CLEAR_AND_RELOAD__ === 'function') {
+                    window.__HOSTHUB_CLEAR_AND_RELOAD__();
+                    return;
+                  }
+                  window.location.reload();
+                }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#048A4B] hover:bg-[#036E3C] text-white text-sm font-semibold cursor-pointer"
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <span>Clear Cache &amp; Reload</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-white/20 text-slate-700 dark:text-slate-200 text-sm font-semibold cursor-pointer hover:bg-slate-50 dark:hover:bg-white/5"
+              >
+                <span>Reload</span>
+              </button>
+            </div>
           </div>
         </main>
       );

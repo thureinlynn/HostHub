@@ -17,6 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { getCategoryMeta } from '../data/categories';
+import { getCategoryTheme } from '../data/categoryThemes';
 import type { LanguageCode } from '../data/i18n';
 import { buildDetailHash } from '../routing/hashRouter';
 import { isConsoleAuthorized } from '../storage/authAdapter';
@@ -25,6 +26,7 @@ import type { UserPointsSummary } from '../types/community';
 import type { ForumGroup, GroupPost } from '../types/groups';
 import type { Listing } from '../types/listing';
 import { formatRelativeTime } from '../utils/groupsForum';
+import { CategoryIllustration } from './CategoryIllustration';
 import { UserAvatar } from './UserAvatar';
 
 interface ProfileViewProps {
@@ -354,72 +356,84 @@ export function ProfileView({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {myPages.map((page) => {
                 const catMeta = getCategoryMeta(page.category);
+                const theme = getCategoryTheme(page.category);
+                const CategoryIcon = theme.icon;
                 const detailHref = buildDetailHash(page.slug);
                 return (
                   <article
                     key={page.id}
                     data-testid={`profile-page-card-${page.id}`}
-                    className="liquid-glass rounded-2xl p-5 flex flex-col justify-between gap-4"
+                    data-category={page.category}
+                    className={`rounded-2xl border overflow-hidden flex flex-col justify-between shadow-xs transition-all duration-150 ${theme.cardSurface}`}
                   >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                        <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
-                          {isMm ? (catMeta?.name_mm ?? page.category) : (catMeta?.name_en ?? page.category)} · {page.city}, {page.state}
-                        </span>
-                        {page.verified ? (
-                          <span className="inline-flex items-center gap-1 text-[#048A4B] dark:text-emerald-400 font-semibold shrink-0">
-                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>{isMm ? 'အတည်ပြုပြီး' : 'Verified'}</span>
+                    <div className={`h-24 w-full overflow-hidden ${theme.bannerBg}`}>
+                      <CategoryIllustration categoryId={page.category} />
+                    </div>
+
+                    <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                          <span className={`inline-flex items-center gap-1.5 font-semibold truncate ${theme.kickerText}`}>
+                            <CategoryIcon className={`h-3.5 w-3.5 shrink-0 ${theme.iconColor}`} aria-hidden="true" />
+                            <span className="truncate">
+                              {isMm ? (catMeta?.name_mm ?? page.category) : (catMeta?.name_en ?? page.category)} · {page.city}, {page.state}
+                            </span>
                           </span>
-                        ) : (
-                          <span className="text-amber-700 dark:text-amber-400 font-medium shrink-0">
-                            {isMm ? 'တင်သွင်းပြီး' : 'Published'}
-                          </span>
+                          {page.verified ? (
+                            <span className="inline-flex items-center gap-1 text-[#048A4B] dark:text-emerald-400 font-semibold shrink-0">
+                              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{isMm ? 'အတည်ပြုပြီး' : 'Verified'}</span>
+                            </span>
+                          ) : (
+                            <span className="text-amber-700 dark:text-amber-400 font-medium shrink-0">
+                              {isMm ? 'တင်သွင်းပြီး' : 'Published'}
+                            </span>
+                          )}
+                        </div>
+
+                        <h3 className="mt-2 font-display text-lg font-bold text-slate-900 dark:text-white">
+                          {isMm && page.name_mm ? page.name_mm : page.name_en}
+                        </h3>
+                        {page.name_mm && (
+                          <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                            {isMm ? page.name_en : page.name_mm}
+                          </p>
+                        )}
+                        {page.address && (
+                          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {page.address}
+                          </p>
+                        )}
+                        {page.phone && (
+                          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 font-mono">
+                            {page.phone}
+                          </p>
                         )}
                       </div>
 
-                      <h3 className="mt-2 font-display text-lg font-bold text-slate-900 dark:text-white">
-                        {isMm && page.name_mm ? page.name_mm : page.name_en}
-                      </h3>
-                      {page.name_mm && (
-                        <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                          {isMm ? page.name_en : page.name_mm}
-                        </p>
-                      )}
-                      {page.address && (
-                        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 truncate">
-                          {page.address}
-                        </p>
-                      )}
-                      {page.phone && (
-                        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 font-mono">
-                          {page.phone}
-                        </p>
-                      )}
-                    </div>
+                      <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2">
+                        <a
+                          href={detailHref}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            onNavigate(detailHref);
+                          }}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-[#048A4B] dark:hover:text-emerald-400"
+                        >
+                          <span>{isMm ? 'စာမျက်နှာ ကြည့်ရန်' : 'View Page'}</span>
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        </a>
 
-                    <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2">
-                      <a
-                        href={detailHref}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          onNavigate(detailHref);
-                        }}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-[#048A4B] dark:hover:text-emerald-400"
-                      >
-                        <span>{isMm ? 'စာမျက်နှာ ကြည့်ရန်' : 'View Page'}</span>
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
-
-                      <button
-                        type="button"
-                        data-testid={`profile-edit-page-${page.id}`}
-                        onClick={() => onOpenEditPage(page)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-emerald-600 hover:bg-[#048A4B] text-white text-xs font-semibold btn-snappy cursor-pointer"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{isMm ? 'ပြင်ဆင်မည်' : 'Edit Page'}</span>
-                      </button>
+                        <button
+                          type="button"
+                          data-testid={`profile-edit-page-${page.id}`}
+                          onClick={() => onOpenEditPage(page)}
+                          className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold btn-snappy cursor-pointer ${theme.primaryBtn}`}
+                        >
+                          <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{isMm ? 'ပြင်ဆင်မည်' : 'Edit Page'}</span>
+                        </button>
+                      </div>
                     </div>
                   </article>
                 );
