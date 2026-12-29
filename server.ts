@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import { buildGroundedRagFallback } from './src/search/rag';
+import { safeParseJson } from './src/utils/safeJson';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
@@ -162,192 +163,250 @@ async function startServer() {
   });
 
   app.post('/api/ai/rag-search', async (req, res) => {
-    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
-    if (!query) {
-      res.status(400).json({ error: 'Please enter a search question or keyword.' });
-      return;
-    }
-
-    const ai = getGeminiClient();
-
-    const selectedState =
-      typeof req.body?.selectedState === 'string' && req.body.selectedState.trim()
-        ? req.body.selectedState.trim().toUpperCase()
-        : 'ALL';
-    const language = req.body?.language === 'mm' ? 'mm' : 'en';
-    const contextListings = Array.isArray(req.body?.contextListings)
-      ? req.body.contextListings.slice(0, 14)
-      : [];
-    const matchedGroups = Array.isArray(req.body?.matchedGroups)
-      ? req.body.matchedGroups.slice(0, 8)
-      : [];
-    const websiteKnowledge =
-      req.body?.websiteKnowledge && typeof req.body.websiteKnowledge === 'object'
-        ? req.body.websiteKnowledge
-        : {};
-    const history = Array.isArray(req.body?.conversationHistory)
-      ? req.body.conversationHistory.slice(-6)
-      : [];
-
-    const systemInstruction = [
-      'You are HostHub AI Search Assistant — a RAG (Retrieval-Augmented Generation) assistant embedded directly inside the HostHub US Burmese Services Search Engine.',
-      'Your job is to answer user questions about Burmese-owned & Burmese-speaking services in the US AND help users understand and navigate the HostHub website.',
-      'STRICT GROUNDING RULES:',
-      '1. Only cite businesses, addresses, phone numbers, hours, websites, ratings, reviews, and community groups explicitly provided in RETRIEVED_LISTINGS, RETRIEVED_GROUPS, or WEBSITE_KNOWLEDGE below.',
-      '2. NEVER invent or guess phone numbers, street addresses, URLs, business names, or hours that do not appear in the retrieved context.',
-      '3. When recommending businesses, include their exact slug in recommendedSlugs (copied verbatim from RETRIEVED_LISTINGS, max 4 items) so the UI renders interactive cards right beneath your answer.',
-      '4. If the user asks how to use HostHub (e.g. creating/editing a business page, groups, saved favorites, language/dark settings, requesting a state), answer clearly using WEBSITE_KNOWLEDGE and optionally set suggestedRoute to one of: "pages", "groups", "saved", "settings", "profile". Otherwise set suggestedRoute to null.',
-      '5. Respond in warm, concise plain prose or crisp short bullets (max ~110 words). Use plain text only—do not use Markdown asterisks (**bold**) or backticks (`code`).',
-      language === 'mm'
-        ? '6. IMPORTANT: The user has selected Burmese (Myanmar) language mode — write your answer and followUpQuestions in natural Burmese (Myanmar Unicode), while keeping slugs exact.'
-        : '6. Reply in the same language as the user query (Burmese/Myanmar if they asked in Burmese, otherwise English). Provide 2–3 helpful short followUpQuestions.',
-      `7. If no retrieved listing directly matches what the user wants in state scope "${selectedState}", honestly state that it is not listed yet and suggest browsing All Active Regions or adding it via Pages -> + Create Page.`,
-    ].join('\n');
-
-    const ragPrompt = [
-      `ACTIVE STATE SCOPE: ${selectedState}`,
-      `WEBSITE_KNOWLEDGE: ${JSON.stringify(websiteKnowledge)}`,
-      `RETRIEVED_LISTINGS (${contextListings.length}): ${JSON.stringify(contextListings)}`,
-      `RETRIEVED_GROUPS (${matchedGroups.length}): ${JSON.stringify(matchedGroups)}`,
-      history.length > 0 ? `CONVERSATION_HISTORY: ${JSON.stringify(history)}` : '',
-      `CURRENT USER QUERY: ${query}`,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-
-    const runModelRag = async (modelId: 'gemini-helium' | 'gemini-3.5-flash-lite') => {
-      const interaction = await ai!.interactions.create({
-        model: modelId,
-        store: false,
-        system_instruction: systemInstruction,
-        input: ragPrompt,
-        ...(modelId === 'gemini-helium'
-          ? { generation_config: { thinking_level: 'minimal' } }
-          : {}),
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              answer: {
-                type: 'string',
-                description: 'Helpful, grounded RAG response answering the user question.',
-              },
-              recommendedSlugs: {
-                type: 'array',
-                items: { type: 'string' },
-                description:
-                  'Verbatim slug strings from RETRIEVED_LISTINGS (up to 4) that best match the user query.',
-              },
-              followUpQuestions: {
-                type: 'array',
-                items: { type: 'string' },
-                description: '2-3 concise follow-up questions the user can click next.',
-              },
-              suggestedRoute: {
-                type: 'string',
-                description:
-                  'Optional HostHub section if helpful: pages, groups, saved, settings, profile, or empty string if none.',
-              },
-            },
-            required: ['answer', 'recommendedSlugs', 'followUpQuestions'],
-          },
-        },
-      });
-
-      const rawJson = interaction.output_text?.trim();
-      if (!rawJson) {
-        throw new Error(`${modelId} returned an empty response.`);
+    try {
+      const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+      if (!query) {
+        res.status(400).json({ error: 'Please enter a search question or keyword.' });
+        return;
       }
 
-      const parsed = JSON.parse(rawJson) as {
-        answer?: string;
-        recommendedSlugs?: unknown;
-        followUpQuestions?: unknown;
-        suggestedRoute?: unknown;
-      };
+      const ai = getGeminiClient();
 
-      const validSlugs = new Set(
-        contextListings
-          .map((item: { slug?: unknown }) => (typeof item?.slug === 'string' ? item.slug : ''))
-          .filter(Boolean),
-      );
-      const recommendedSlugs = Array.isArray(parsed.recommendedSlugs)
-        ? parsed.recommendedSlugs
-            .filter((s): s is string => typeof s === 'string' && validSlugs.has(s))
-            .slice(0, 4)
+      const selectedState =
+        typeof req.body?.selectedState === 'string' && req.body.selectedState.trim()
+          ? req.body.selectedState.trim().toUpperCase()
+          : 'ALL';
+      const language = req.body?.language === 'mm' ? 'mm' : 'en';
+      const contextListings = Array.isArray(req.body?.contextListings)
+        ? req.body.contextListings.slice(0, 14)
+        : [];
+      const matchedGroups = Array.isArray(req.body?.matchedGroups)
+        ? req.body.matchedGroups.slice(0, 6)
+        : [];
+      const matchedPosts = Array.isArray(req.body?.matchedPosts)
+        ? req.body.matchedPosts.slice(0, 5)
+        : [];
+      const jsonKnowledge = Array.isArray(req.body?.jsonKnowledge)
+        ? req.body.jsonKnowledge.slice(0, 6)
+        : [];
+      const behaviorProfile =
+        req.body?.behaviorProfile && typeof req.body.behaviorProfile === 'object'
+          ? req.body.behaviorProfile
+          : null;
+      const websiteKnowledge =
+        req.body?.websiteKnowledge && typeof req.body.websiteKnowledge === 'object'
+          ? req.body.websiteKnowledge
+          : {};
+      const history = Array.isArray(req.body?.conversationHistory)
+        ? req.body.conversationHistory.slice(-6)
         : [];
 
-      const followUpQuestions = Array.isArray(parsed.followUpQuestions)
-        ? parsed.followUpQuestions
-            .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
-            .slice(0, 3)
-        : [];
+      const systemInstruction = [
+        'You are HostHub AI Assistant — a smart Hybrid RAG (BM25 + RRF + Behavioral Learning + JSON Knowledge) assistant embedded inside the HostHub US Burmese Services Search Engine.',
+        'You answer questions about Burmese-owned & Burmese-speaking services in the US, community discussions, user-attached JSON data, AND how to operate HostHub.',
+        'STRICT GROUNDING RULES:',
+        '1. Only cite businesses, addresses, phone numbers, hours, websites, ratings, reviews, community posts, and JSON records explicitly provided in RETRIEVED_LISTINGS, RETRIEVED_POSTS, RETRIEVED_GROUPS, ATTACHED_JSON_KNOWLEDGE, or WEBSITE_KNOWLEDGE below.',
+        '2. NEVER invent or guess phone numbers, street addresses, URLs, business names, or hours that do not appear in the retrieved context.',
+        '3. When recommending businesses, include their exact slug in recommendedSlugs (copied verbatim from RETRIEVED_LISTINGS, max 4 items) so the UI renders interactive cards right beneath your answer.',
+        '4. If ATTACHED_JSON_KNOWLEDGE contains relevant records, analyze and answer accurately from those records and include "JSON" in sources.',
+        '5. Use USER_BEHAVIOR_PROFILE subtly to personalize tone, state focus, or follow-up suggestions when relevant without being creepy or explicitly quoting internal weights.',
+        '6. If the user asks how to use HostHub (adding/editing business pages, groups, saved folders, settings, or attaching JSON), answer clearly using WEBSITE_KNOWLEDGE and optionally set suggestedRoute to one of: "pages", "groups", "saved", "settings", "profile". Otherwise set suggestedRoute to "".',
+        '7. Respond in warm, concise plain prose or crisp short bullets (max ~125 words). Plain text only—no Markdown asterisks (**bold**) or backticks (`code`).',
+        language === 'mm'
+          ? '8. IMPORTANT: The user selected Burmese (Myanmar) mode — write answer and followUpQuestions in natural Burmese (Myanmar Unicode), keeping slugs exact.'
+          : '8. Reply in the same language as the user query (Burmese/Myanmar if asked in Burmese, otherwise English). Provide 2–3 helpful short followUpQuestions.',
+        `9. If no retrieved listing directly matches what the user wants in state scope "${selectedState}", honestly state that it is not listed yet and suggest browsing All Active Regions or adding it via Pages -> + Create Page.`,
+      ].join('\n');
 
-      const allowedRoutes = new Set(['pages', 'groups', 'saved', 'settings', 'profile']);
-      const rawRoute =
-        typeof parsed.suggestedRoute === 'string' ? parsed.suggestedRoute.trim().toLowerCase() : '';
-      const suggestedRoute = allowedRoutes.has(rawRoute)
-        ? (rawRoute as 'pages' | 'groups' | 'saved' | 'settings' | 'profile')
-        : null;
+      const ragPrompt = [
+        `ACTIVE STATE SCOPE: ${selectedState}`,
+        behaviorProfile ? `USER_BEHAVIOR_PROFILE: ${JSON.stringify(behaviorProfile)}` : '',
+        `WEBSITE_KNOWLEDGE: ${JSON.stringify(websiteKnowledge)}`,
+        jsonKnowledge.length > 0
+          ? `ATTACHED_JSON_KNOWLEDGE (${jsonKnowledge.length}): ${JSON.stringify(jsonKnowledge)}`
+          : '',
+        `RETRIEVED_LISTINGS (${contextListings.length}): ${JSON.stringify(contextListings)}`,
+        matchedPosts.length > 0
+          ? `RETRIEVED_POSTS (${matchedPosts.length}): ${JSON.stringify(matchedPosts)}`
+          : '',
+        `RETRIEVED_GROUPS (${matchedGroups.length}): ${JSON.stringify(matchedGroups)}`,
+        history.length > 0 ? `CONVERSATION_HISTORY: ${JSON.stringify(history)}` : '',
+        `CURRENT USER QUERY: ${query}`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
 
-      const cleanAnswer =
-        typeof parsed.answer === 'string'
-          ? parsed.answer.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').trim()
-          : '';
-
-      return {
-        answer: cleanAnswer,
-        recommendedSlugs,
-        followUpQuestions,
-        suggestedRoute,
-        retrievedCount: contextListings.length,
-        model: modelId === 'gemini-helium' ? 'Gemini Helium' : 'Gemini 3.5 Flash Lite',
-      };
-    };
-
-    const withTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
-      new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
-        promise.then(
-          (val) => {
-            clearTimeout(timer);
-            resolve(val);
+      const runModelRag = async (modelId: 'gemini-helium' | 'gemini-3.5-flash-lite') => {
+        const interaction = await ai!.interactions.create({
+          model: modelId,
+          store: false,
+          system_instruction: systemInstruction,
+          input: ragPrompt,
+          ...(modelId === 'gemini-helium'
+            ? { generation_config: { thinking_level: 'minimal' } }
+            : {}),
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                answer: {
+                  type: 'string',
+                  description: 'Helpful, grounded RAG response answering the user question.',
+                },
+                recommendedSlugs: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description:
+                    'Verbatim slug strings from RETRIEVED_LISTINGS (up to 4) that best match the user query.',
+                },
+                followUpQuestions: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: '2-3 concise follow-up questions the user can click next.',
+                },
+                suggestedRoute: {
+                  type: 'string',
+                  description:
+                    'Optional HostHub section if helpful: pages, groups, saved, settings, profile, or empty string if none.',
+                },
+                sources: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'Short labels of sources used: Listings, Groups, JSON, Website Guide.',
+                },
+              },
+              required: ['answer', 'recommendedSlugs', 'followUpQuestions'],
+            },
           },
-          (err) => {
-            clearTimeout(timer);
-            reject(err);
-          },
+        });
+
+        const rawJson = interaction.output_text?.trim();
+        if (!rawJson) {
+          throw new Error(`${modelId} returned an empty response.`);
+        }
+
+        const parsedRes = safeParseJson<{
+          answer?: string;
+          recommendedSlugs?: unknown;
+          followUpQuestions?: unknown;
+          suggestedRoute?: unknown;
+          sources?: unknown;
+        }>(rawJson);
+
+        if (!parsedRes.ok) {
+          throw new Error(`${modelId} returned invalid JSON: ${parsedRes.error}`);
+        }
+        const parsed = parsedRes.data;
+
+        const validSlugs = new Set(
+          contextListings
+            .map((item: { slug?: unknown }) => (typeof item?.slug === 'string' ? item.slug : ''))
+            .filter(Boolean),
         );
-      });
+        const recommendedSlugs = Array.isArray(parsed.recommendedSlugs)
+          ? parsed.recommendedSlugs
+              .filter((s): s is string => typeof s === 'string' && validSlugs.has(s))
+              .slice(0, 4)
+          : [];
 
-    if (ai) {
-      for (const candidateModel of ['gemini-3.5-flash-lite', 'gemini-helium'] as const) {
-        try {
-          const result = await withTimeout(runModelRag(candidateModel), 9000, candidateModel);
-          if (result.answer) {
-            res.json(result);
-            return;
+        const followUpQuestions = Array.isArray(parsed.followUpQuestions)
+          ? parsed.followUpQuestions
+              .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+              .slice(0, 3)
+          : [];
+
+        const allowedRoutes = new Set(['pages', 'groups', 'saved', 'settings', 'profile']);
+        const rawRoute =
+          typeof parsed.suggestedRoute === 'string' ? parsed.suggestedRoute.trim().toLowerCase() : '';
+        const suggestedRoute = allowedRoutes.has(rawRoute)
+          ? (rawRoute as 'pages' | 'groups' | 'saved' | 'settings' | 'profile')
+          : null;
+
+        const cleanAnswer =
+          typeof parsed.answer === 'string'
+            ? parsed.answer.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').trim()
+            : '';
+
+        const allowedSources = new Set(['Listings', 'Groups', 'JSON', 'Website Guide']);
+        const sources = Array.isArray(parsed.sources)
+          ? parsed.sources.filter((s): s is string => typeof s === 'string' && allowedSources.has(s))
+          : [
+              ...(recommendedSlugs.length > 0 ? ['Listings'] : []),
+              ...(jsonKnowledge.length > 0 ? ['JSON'] : []),
+            ];
+
+        return {
+          answer: cleanAnswer,
+          recommendedSlugs,
+          followUpQuestions,
+          suggestedRoute,
+          sources,
+          retrievedCount: contextListings.length + matchedPosts.length + jsonKnowledge.length,
+          model: modelId === 'gemini-helium' ? 'Gemini Helium' : 'Gemini 3.5 Flash Lite',
+        };
+      };
+
+      const withTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+        new Promise<T>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+          promise.then(
+            (val) => {
+              clearTimeout(timer);
+              resolve(val);
+            },
+            (err) => {
+              clearTimeout(timer);
+              reject(err);
+            },
+          );
+        });
+
+      if (ai) {
+        for (const candidateModel of ['gemini-3.5-flash-lite', 'gemini-helium'] as const) {
+          try {
+            const result = await withTimeout(runModelRag(candidateModel), 8500, candidateModel);
+            if (result.answer) {
+              res.json(result);
+              return;
+            }
+          } catch (err) {
+            console.warn(`[HostHub RAG] ${candidateModel} unavailable:`, err instanceof Error ? err.message : err);
           }
-        } catch (err) {
-          console.warn(`[HostHub RAG] ${candidateModel} unavailable:`, err instanceof Error ? err.message : err);
         }
       }
-    }
 
-    const groundedFallback = buildGroundedRagFallback({
-      query,
-      language,
-      selectedState,
-      contextListings,
-      matchedGroups,
-    });
-    res.json({
-      ...groundedFallback,
-      retrievedCount: contextListings.length,
-      model: 'HostHub Grounded RAG',
-    });
+      const groundedFallback = buildGroundedRagFallback({
+        query,
+        language,
+        selectedState,
+        contextListings,
+        matchedGroups,
+        matchedPosts,
+        matchedJsonChunks: jsonKnowledge,
+      });
+      res.json({
+        ...groundedFallback,
+        retrievedCount: contextListings.length + matchedPosts.length + jsonKnowledge.length,
+        model: 'HostHub Hybrid RAG',
+      });
+    } catch (err) {
+      console.error('[HostHub RAG] Unexpected error:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to process AI search request.',
+      });
+    }
+  });
+
+  // Ensure every /api/* error (malformed JSON body, unexpected throw, missing route) returns JSON
+  app.use('/api', (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!err) {
+      next();
+      return;
+    }
+    const message = err instanceof Error ? err.message : 'Invalid API request.';
+    res.status(400).json({ error: message });
   });
 
   const SELF_UNREGISTER_SW_JS = [

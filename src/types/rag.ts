@@ -28,12 +28,26 @@ export interface RagGroupContext {
   recentTopics: string[];
 }
 
+export interface RagMatchedPostContext {
+  id: string;
+  groupId: string;
+  groupName: string;
+  authorName: string;
+  excerpt: string;
+  tags: string[];
+  likesCount: number;
+}
+
 export interface RagTurnMessage {
   role: 'user' | 'assistant';
   content: string;
   recommendedSlugs?: string[];
   followUpQuestions?: string[];
   suggestedRoute?: 'pages' | 'groups' | 'saved' | 'settings' | 'profile' | null;
+  sources?: string[];
+  model?: string;
+  queryText?: string;
+  feedback?: 'up' | 'down' | null;
 }
 
 export interface RagSearchResponse {
@@ -43,4 +57,6 @@ export interface RagSearchResponse {
   suggestedRoute: 'pages' | 'groups' | 'saved' | 'settings' | 'profile' | null;
   retrievedCount: number;
   model: string;
+  sources?: string[];
 }
+

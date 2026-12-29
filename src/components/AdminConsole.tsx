@@ -23,6 +23,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { safeFetchJson } from '../utils/safeJson';
 import { CATEGORIES } from '../data/categories';
 import type { LanguageCode } from '../data/i18n';
 import { normalizeListingInput } from '../data/loader';
@@ -318,7 +319,7 @@ export function AdminConsole({
     }
     setExtractLoading(true);
     try {
-      const response = await fetch('/api/ai/train-extract', {
+      const result = await safeFetchJson<ExtractedResult>('/api/ai/train-extract', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -326,11 +327,14 @@ export function AdminConsole({
           defaultState: stateCode,
         }),
       });
-      const data = (await response.json()) as ExtractedResult & { error?: string };
-      if (!response.ok) {
-        setExtractError(data.error || 'AI extraction request failed.');
+      if (!result.ok) {
+        setExtractError(
+          result.isNonJson
+            ? 'AI extraction endpoint returned an unexpected response. Try again shortly.'
+            : result.error,
+        );
       } else {
-        setExtractedResult(data);
+        setExtractedResult(result.data);
       }
     } catch {
       setExtractError('Could not reach AI extraction server endpoint.');
@@ -347,22 +351,24 @@ export function AdminConsole({
     setSynAiError('');
     setSynAiLoading(true);
     try {
-      const response = await fetch('/api/ai/suggest-synonyms', {
+      const result = await safeFetchJson<{
+        trigger?: string;
+        canonical?: string;
+        expandedTerms?: string[];
+      }>('/api/ai/suggest-synonyms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topic: synTrigger }),
       });
-      const data = (await response.json()) as {
-        trigger?: string;
-        canonical?: string;
-        expandedTerms?: string[];
-        error?: string;
-      };
-      if (!response.ok) {
-        setSynAiError(data.error || 'Could not generate synonym suggestions.');
+      if (!result.ok) {
+        setSynAiError(
+          result.isNonJson
+            ? 'AI synonym endpoint returned an unexpected response. Try again shortly.'
+            : result.error,
+        );
       } else {
-        setSynCanonical(data.canonical || synTrigger);
-        setSynTerms((data.expandedTerms || []).join(', '));
+        setSynCanonical(result.data.canonical || synTrigger);
+        setSynTerms((result.data.expandedTerms || []).join(', '));
       }
     } catch {
       setSynAiError('Could not reach AI synonym service.');

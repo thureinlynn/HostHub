@@ -91,8 +91,33 @@ import {
 } from './data/loader';
 import { STATES_SEED } from './data/statesSeed';
 import { navigateToHash, parseHashRoute, type AppRoute } from './routing/hashRouter';
+import {
+  buildBehaviorSummary,
+  buildPersonalizedStarterPrompts,
+  loadBehaviorProfile,
+  recordAiFeedbackBehavior,
+  recordCategoryBehavior,
+  recordListingViewBehavior,
+  recordSaveBehavior,
+  recordSearchBehavior,
+  recordStateBehavior,
+  saveBehaviorProfile,
+  type UserBehaviorProfile,
+} from './search/behavior';
 import { searchListings } from './search/engine';
-import { buildWebsiteKnowledgeSummary, retrieveRagContext } from './search/rag';
+import {
+  ingestJsonDocument,
+  loadJsonDocuments,
+  looksLikeJsonInput,
+  saveJsonDocuments,
+  type RagJsonDocument,
+} from './search/jsonKnowledge';
+import {
+  buildGroundedRagFallback,
+  buildWebsiteKnowledgeSummary,
+  retrieveRagContext,
+} from './search/rag';
+import { safeFetchJson } from './utils/safeJson';
 import { isConsoleAuthorized } from './storage/authAdapter';
 import { defaultRepository } from './storage/localStorageRepository';
 import { computeUserPointsSummary } from './storage/points';
@@ -239,13 +264,18 @@ export default function App() {
     }
   });
 
-  // Integrated RAG AI Search state
+  // Integrated Hybrid RAG AI Search, JSON Knowledge & Behavioral Learning state
   const [aiPopupOpen, setAiPopupOpen] = useState(false);
   const [aiTurns, setAiTurns] = useState<RagTurnMessage[]>([]);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
   const [aiRetrievedCount, setAiRetrievedCount] = useState(0);
+  const [aiJsonDocs, setAiJsonDocs] = useState<RagJsonDocument[]>(() => loadJsonDocuments());
+  const [behaviorProfile, setBehaviorProfile] = useState<UserBehaviorProfile>(() =>
+    loadBehaviorProfile(),
+  );
   const aiAbortRef = useRef<AbortController | null>(null);
+  const lastTrackedListingIdRef = useRef<string | null>(null);
 
   const t = UI_COPY[language];
   const isMm = language === 'mm';
@@ -546,17 +576,43 @@ export default function App() {
     return mergedAllListings.find((item) => item.slug === route.slug) ?? null;
   }, [route, mergedAllListings]);
 
+  const updateBehavior = useCallback(
+    (updater: (prev: UserBehaviorProfile) => UserBehaviorProfile) => {
+      setBehaviorProfile((prev) => {
+        const next = updater(prev);
+        saveBehaviorProfile(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  // Learn when a user views a listing detail page
+  useEffect(() => {
+    if (!detailListing) {
+      lastTrackedListingIdRef.current = null;
+      return;
+    }
+    if (lastTrackedListingIdRef.current === detailListing.id) return;
+    lastTrackedListingIdRef.current = detailListing.id;
+    updateBehavior((prev) => recordListingViewBehavior(prev, detailListing));
+  }, [detailListing, updateBehavior]);
+
   const handleNavigate = useCallback((hash: string) => {
     setAiPopupOpen(false);
     navigateToHash(hash);
     setRoute(parseHashRoute(hash));
   }, []);
 
-  const handleStateChange = useCallback((code: string) => {
-    const upper = code.toUpperCase();
-    setSelectedState(upper);
-    setFilters((prev) => ({ ...prev, state: upper, category: 'all' }));
-  }, []);
+  const handleStateChange = useCallback(
+    (code: string) => {
+      const upper = code.toUpperCase();
+      setSelectedState(upper);
+      setFilters((prev) => ({ ...prev, state: upper, category: 'all' }));
+      updateBehavior((prev) => recordStateBehavior(prev, upper));
+    },
+    [updateBehavior],
+  );
 
   const handleSaveWithCategory = useCallback(
     (listingId: string, categoryLabel: string) => {
@@ -564,6 +620,10 @@ export default function App() {
       setFavorites(nextFavs);
       const nextCats = defaultRepository.getFavoriteCategories();
       setFavoriteCategories(nextCats);
+      const savedListing = mergedAllListings.find((l) => l.id === listingId);
+      if (savedListing) {
+        updateBehavior((prev) => recordSaveBehavior(prev, savedListing));
+      }
       if (currentUser) {
         const entry = nextFavs.find((f) => f.listingId === listingId);
         if (entry) {
@@ -572,7 +632,7 @@ export default function App() {
         saveUserFavoriteCategoriesDoc(currentUser.uid, nextCats).catch((e) => console.error(e));
       }
     },
-    [currentUser],
+    [currentUser, mergedAllListings, updateBehavior],
   );
 
   const handleUpdateFavoriteNote = useCallback(
@@ -1033,16 +1093,98 @@ export default function App() {
     setAiRetrievedCount(0);
   }, []);
 
+  const handleAttachJsonDoc = useCallback(
+    (name: string, rawText: string) => {
+      const ingested = ingestJsonDocument(name, rawText);
+      if (!ingested.ok) {
+        setAiError(ingested.error);
+        return;
+      }
+      setAiError('');
+      setAiJsonDocs((prev) => {
+        const next = [ingested.doc, ...prev.filter((d) => d.name !== ingested.doc.name)].slice(0, 6);
+        saveJsonDocuments(next);
+        return next;
+      });
+      setAiPopupOpen(true);
+      setAiTurns((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: isMm
+            ? `"${ingested.doc.name}" (${ingested.doc.recordCount} မှတ်တမ်း) ကို HostHub AI ထဲသို့ ထည့်သွင်းပြီးပါပြီ။ ယခု ထိုအချက်အလက်များအကြောင်း မေးမြန်းနိုင်ပါသည်။`
+            : `Loaded "${ingested.doc.name}" (${ingested.doc.recordCount} ${ingested.doc.recordCount === 1 ? 'record' : 'records'}) into HostHub AI memory. Ask me anything about it alongside the HostHub directory.`,
+          sources: ['JSON'],
+          model: 'HostHub Hybrid RAG',
+          followUpQuestions: isMm
+            ? ['ဒီ JSON ထဲက အချက်အလက်တွေကို အကျဉ်းချုပ်ပြပါ']
+            : [`Summarize what is in ${ingested.doc.name}`, 'Find matching HostHub listings'],
+        },
+      ]);
+    },
+    [isMm],
+  );
+
+  const handleRemoveJsonDoc = useCallback((docId: string) => {
+    setAiJsonDocs((prev) => {
+      const next = prev.filter((d) => d.id !== docId);
+      saveJsonDocuments(next);
+      return next;
+    });
+  }, []);
+
+  const handleAiFeedback = useCallback(
+    (turnIndex: number, helpful: boolean) => {
+      const target = aiTurns[turnIndex];
+      if (!target || target.role !== 'assistant') return;
+      const categories = (target.recommendedSlugs ?? [])
+        .map((slug) => listingsBySlug.get(slug)?.category)
+        .filter((c): c is CategoryId => Boolean(c));
+      setAiTurns((prev) =>
+        prev.map((turn, idx) =>
+          idx === turnIndex ? { ...turn, feedback: helpful ? 'up' : 'down' } : turn,
+        ),
+      );
+      updateBehavior((prev) =>
+        recordAiFeedbackBehavior(prev, {
+          query: target.queryText || '',
+          helpful,
+          recommendedCategories: categories,
+        }),
+      );
+    },
+    [aiTurns, listingsBySlug, updateBehavior],
+  );
+
+  const personalizedStarterPrompts = useMemo(
+    () => buildPersonalizedStarterPrompts(behaviorProfile, language),
+    [behaviorProfile, language],
+  );
+
   const handleAskAiSearch = useCallback(
     async (rawQuestion: string, isFollowUp = false) => {
       const question = rawQuestion.trim();
       if (!question) return;
+
+      // Auto-detect raw JSON pasted directly into the chatbot composer
+      if (looksLikeJsonInput(question)) {
+        handleAttachJsonDoc(`pasted-data-${aiJsonDocs.length + 1}.json`, question);
+        return;
+      }
 
       if (aiAbortRef.current) {
         aiAbortRef.current.abort();
       }
       const controller = new AbortController();
       aiAbortRef.current = controller;
+
+      updateBehavior((prev) =>
+        recordSearchBehavior(prev, {
+          query: question,
+          state: selectedState,
+          category: filters.category,
+        }),
+      );
 
       const priorTurns = isFollowUp ? aiTurns : [];
       const nextTurns: RagTurnMessage[] = [
@@ -1058,25 +1200,60 @@ export default function App() {
         ? `${priorTurns[0]?.content ?? ''} ${question}`.trim()
         : question;
 
-      const { matchedListings, matchedGroups } = retrieveRagContext({
+      const {
+        matchedListings,
+        matchedGroups,
+        matchedPosts,
+        matchedJsonChunks,
+      } = retrieveRagContext({
         query: retrievalQuery,
         selectedState,
         listings: mergedAllListings,
         reviews,
         groups: allGroups,
         groupPosts,
+        groupComments,
         aiTraining,
+        jsonDocs: aiJsonDocs,
+        behaviorProfile,
         limit: 12,
       });
 
-      setAiRetrievedCount(matchedListings.length);
+      setAiRetrievedCount(
+        matchedListings.length + matchedPosts.length + matchedJsonChunks.length,
+      );
       const websiteKnowledge = buildWebsiteKnowledgeSummary(
         mergedAllListings.length,
         effectiveStates,
       );
+      const behaviorSummary = buildBehaviorSummary(behaviorProfile);
+
+      const pushLocalFallbackTurn = () => {
+        const local = buildGroundedRagFallback({
+          query: question,
+          language,
+          selectedState,
+          contextListings: matchedListings,
+          matchedGroups,
+          matchedPosts,
+          matchedJsonChunks,
+        });
+        const assistantTurn: RagTurnMessage = {
+          role: 'assistant',
+          content: local.answer,
+          recommendedSlugs: local.recommendedSlugs,
+          followUpQuestions: local.followUpQuestions,
+          suggestedRoute: local.suggestedRoute,
+          sources: local.sources,
+          model: 'HostHub Hybrid RAG',
+          queryText: question,
+          feedback: null,
+        };
+        setAiTurns((prev) => [...prev, assistantTurn]);
+      };
 
       try {
-        const response = await fetch('/api/ai/rag-search', {
+        const result = await safeFetchJson<Partial<RagSearchResponse>>('/api/ai/rag-search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
@@ -1086,6 +1263,9 @@ export default function App() {
             language,
             contextListings: matchedListings,
             matchedGroups,
+            matchedPosts,
+            jsonKnowledge: matchedJsonChunks,
+            behaviorProfile: behaviorSummary,
             websiteKnowledge,
             conversationHistory: priorTurns.slice(-4).map((m) => ({
               role: m.role,
@@ -1094,26 +1274,36 @@ export default function App() {
           }),
         });
 
-        const payload = (await response.json()) as Partial<RagSearchResponse> & { error?: string };
-        if (!response.ok || payload.error) {
-          throw new Error(payload.error || 'Unable to reach HostHub AI Search.');
+        // Never crash with "Unexpected token 'T'..." if a proxy/CDN returns HTML or plain text
+        if (!result.ok) {
+          pushLocalFallbackTurn();
+          return;
+        }
+
+        const payload = result.data;
+        if (!payload?.answer) {
+          pushLocalFallbackTurn();
+          return;
         }
 
         const assistantTurn: RagTurnMessage = {
           role: 'assistant',
-          content: payload.answer || 'No answer was returned.',
+          content: payload.answer,
           recommendedSlugs: payload.recommendedSlugs ?? [],
           followUpQuestions: payload.followUpQuestions ?? [],
           suggestedRoute: payload.suggestedRoute ?? null,
+          sources: payload.sources ?? [],
+          model: payload.model || 'HostHub Hybrid RAG',
+          queryText: question,
+          feedback: null,
         };
         setAiTurns((prev) => [...prev, assistantTurn]);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
         }
-        const message =
-          err instanceof Error ? err.message : 'HostHub AI Search could not complete the request.';
-        setAiError(message);
+        // Gracefully answer with the local Hybrid BM25 + RRF + JSON RAG engine on network drop
+        pushLocalFallbackTurn();
       } finally {
         if (aiAbortRef.current === controller) {
           aiAbortRef.current = null;
@@ -1123,14 +1313,20 @@ export default function App() {
     },
     [
       aiTurns,
+      aiJsonDocs,
+      behaviorProfile,
       selectedState,
+      filters.category,
       mergedAllListings,
       reviews,
       allGroups,
       groupPosts,
+      groupComments,
       aiTraining,
       effectiveStates,
       language,
+      handleAttachJsonDoc,
+      updateBehavior,
     ],
   );
 
@@ -1632,6 +1828,7 @@ export default function App() {
               language={language}
               onSelectCategory={(cat) => {
                 setFilters((prev) => ({ ...prev, category: cat }));
+                updateBehavior((prev) => recordCategoryBehavior(prev, cat));
                 scrollToResults();
               }}
               onSelectState={handleStateChange}
@@ -1712,9 +1909,10 @@ export default function App() {
                     language={language}
                     resultCount={searchBundle.results.length}
                     categoryCounts={categoryCounts}
-                    onCategoryChange={(cat: CategoryId | 'all') =>
-                      setFilters((prev) => ({ ...prev, category: cat }))
-                    }
+                    onCategoryChange={(cat: CategoryId | 'all') => {
+                      setFilters((prev) => ({ ...prev, category: cat }));
+                      updateBehavior((prev) => recordCategoryBehavior(prev, cat));
+                    }}
                     onToggleVerified={() =>
                       setFilters((prev) => ({ ...prev, verifiedOnly: !prev.verifiedOnly }))
                     }
@@ -1980,9 +2178,17 @@ export default function App() {
         language={language}
         listingsBySlug={listingsBySlug}
         retrievedCount={aiRetrievedCount}
-        totalIndexedCount={mergedAllListings.length}
+        totalIndexedCount={
+          mergedAllListings.length +
+          aiJsonDocs.reduce((sum, doc) => sum + doc.chunks.length, 0)
+        }
+        jsonDocs={aiJsonDocs}
+        starterPrompts={personalizedStarterPrompts}
         onToggle={() => setAiPopupOpen((prev) => !prev)}
         onAskFollowUp={(q) => handleAskAiSearch(q, aiTurns.length > 0)}
+        onAttachJson={handleAttachJsonDoc}
+        onRemoveJsonDoc={handleRemoveJsonDoc}
+        onFeedback={handleAiFeedback}
         onNavigate={handleNavigate}
         onReset={handleResetAiChat}
         onClose={handleDismissAiPopup}

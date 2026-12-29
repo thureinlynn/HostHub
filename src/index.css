@@ -135,6 +135,76 @@
   .animate-caret-blink {
     animation: caretBlink 0.9s step-end infinite;
   }
+
+  @keyframes mascotFloat {
+    0%, 100% {
+      transform: translateY(0px) rotate(0deg) scale(1);
+    }
+    25% {
+      transform: translateY(-5px) rotate(-2.5deg) scale(1.02);
+    }
+    50% {
+      transform: translateY(-8px) rotate(0deg) scale(1.03);
+    }
+    75% {
+      transform: translateY(-4px) rotate(2.5deg) scale(1.015);
+    }
+  }
+
+  @keyframes mascotShadow {
+    0%, 100% {
+      transform: translateX(-50%) scaleX(1);
+      opacity: 0.34;
+    }
+    50% {
+      transform: translateX(-50%) scaleX(0.76);
+      opacity: 0.16;
+    }
+  }
+
+  @keyframes mascotWave {
+    0%, 100% {
+      transform: translateY(-3px) rotate(0deg) scale(1.08);
+    }
+    25% {
+      transform: translateY(-7px) rotate(-7deg) scale(1.1);
+    }
+    50% {
+      transform: translateY(-4px) rotate(6deg) scale(1.1);
+    }
+    75% {
+      transform: translateY(-8px) rotate(-4deg) scale(1.11);
+    }
+  }
+
+  .animate-mascot-float {
+    animation: mascotFloat 3.4s ease-in-out infinite;
+    will-change: transform;
+    transform-origin: center bottom;
+  }
+
+  .group:hover .animate-mascot-float,
+  .group:focus-visible .animate-mascot-float {
+    animation: mascotWave 0.95s ease-in-out infinite;
+  }
+
+  .animate-mascot-shadow {
+    animation: mascotShadow 3.4s ease-in-out infinite;
+    will-change: transform, opacity;
+  }
+
+  @keyframes mascotBadgePulse {
+    0%, 100% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.08);
+    }
+  }
+
+  .animate-mascot-badge {
+    animation: mascotBadgePulse 2.8s ease-in-out infinite;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

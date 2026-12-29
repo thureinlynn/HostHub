@@ -18,6 +18,7 @@ import { isConsoleAuthorized } from '../storage/authAdapter';
 import type { UserAccount } from '../types/auth';
 import type { UserPointsSummary } from '../types/community';
 import { compareSemver } from '../utils/appMaintenance';
+import { safeFetchJson } from '../utils/safeJson';
 import { PWAInstallButton } from './PWAInstallButton';
 import { UserAvatar } from './UserAvatar';
 
@@ -89,16 +90,16 @@ export function SettingsView({
         );
       }
 
-      const response = await fetch(`/version.json?t=${Date.now()}`, {
+      const result = await safeFetchJson<VersionManifest>(`/version.json?t=${Date.now()}`, {
         cache: 'no-store',
         headers: { 'Cache-Control': 'no-cache' },
       });
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
+      if (!result.ok) {
+        throw new Error(result.isNonJson ? 'Version manifest unavailable' : result.error);
       }
 
-      const manifest = (await response.json()) as VersionManifest;
+      const manifest = result.data;
       const latestVersion = manifest.version || APP_VERSION;
       const cmp = compareSemver(APP_VERSION, latestVersion);
 
