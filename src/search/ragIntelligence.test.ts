@@ -20,7 +20,7 @@ import {
   looksLikeJsonInput,
   retrieveJsonChunks,
 } from './jsonKnowledge';
-import { buildGroundedRagFallback, retrieveRagContext } from './rag';
+import { buildGroundedRagFallback, classifyChatIntent, retrieveRagContext } from './rag';
 
 const ALL_SEED = [...NY_SEED_LISTINGS, ...OTHER_STATES_SEED_LISTINGS];
 
@@ -108,3 +108,71 @@ test('jsonKnowledge detects, ingests, and retrieves custom JSON records', () => 
   assert.ok(fallback.sources.includes('JSON'));
   assert.ok(fallback.answer.includes('Myanmar Tax Clinic'));
 });
+
+test('classifyChatIntent routes casual, identity, general, howto, json, and directory queries accurately', () => {
+  assert.equal(classifyChatIntent('hi'), 'greeting');
+  assert.equal(classifyChatIntent('မင်္ဂလာပါ'), 'greeting');
+  assert.equal(classifyChatIntent('thanks so much!'), 'gratitude');
+  assert.equal(classifyChatIntent('who are you?'), 'identity');
+  assert.equal(classifyChatIntent('explain photosynthesis'), 'general');
+  assert.equal(classifyChatIntent('mohinga in queens'), 'directory_search');
+  assert.equal(classifyChatIntent('summarize my json', true), 'json_query');
+  assert.equal(classifyChatIntent('how do I add my business'), 'howto');
+});
+
+test('retrieveRagContext returns zero unrelated listings for greetings and general Q&A', () => {
+  const hiCtx = retrieveRagContext({
+    query: 'hi',
+    selectedState: 'ALL',
+    listings: ALL_SEED,
+    limit: 8,
+  });
+  assert.equal(hiCtx.intent, 'greeting');
+  assert.equal(hiCtx.matchedListings.length, 0);
+  assert.equal(hiCtx.matchedGroups.length, 0);
+
+  const mathCtx = retrieveRagContext({
+    query: 'what is 12 * 12?',
+    selectedState: 'ALL',
+    listings: ALL_SEED,
+    limit: 8,
+  });
+  assert.equal(mathCtx.intent, 'general');
+  assert.equal(mathCtx.matchedListings.length, 0);
+  assert.equal(mathCtx.matchedGroups.length, 0);
+});
+
+test('buildGroundedRagFallback gives warm natural replies without dumping listings for casual chat', () => {
+  const greeting = buildGroundedRagFallback({
+    query: 'hey there',
+    language: 'en',
+    selectedState: 'ALL',
+    contextListings: [],
+    matchedGroups: [],
+  });
+  assert.deepEqual(greeting.recommendedSlugs, []);
+  assert.deepEqual(greeting.sources, []);
+  assert.ok(!greeting.answer.includes('•'));
+
+  const gratitude = buildGroundedRagFallback({
+    query: 'thanks!',
+    language: 'en',
+    selectedState: 'ALL',
+    contextListings: [],
+    matchedGroups: [],
+  });
+  assert.deepEqual(gratitude.recommendedSlugs, []);
+  assert.deepEqual(gratitude.sources, []);
+
+  const identity = buildGroundedRagFallback({
+    query: 'who are you',
+    language: 'mm',
+    selectedState: 'ALL',
+    contextListings: [],
+    matchedGroups: [],
+  });
+  assert.deepEqual(identity.recommendedSlugs, []);
+  assert.deepEqual(identity.sources, []);
+  assert.ok(identity.answer.includes('HostHub AI'));
+});
+

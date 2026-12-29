@@ -23,6 +23,82 @@ const SEARCH_STOP_WORDS = new Set([
   'info', 'information', 'burmese', 'myanmar', 'us', 'usa',
 ]);
 
+export type ChatIntent =
+  | 'greeting'
+  | 'gratitude'
+  | 'identity'
+  | 'howto'
+  | 'json_query'
+  | 'directory_search'
+  | 'general';
+
+export function classifyChatIntent(
+  rawQuery: string,
+  hasJsonDocs = false,
+): ChatIntent {
+  const q = normalizeText(rawQuery)
+    .replace(/[?!.,;:()[\]{}"'~]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!q) return 'greeting';
+
+  if (
+    /^(hi|hii|hey|heyy|hello|yo|sup|hiya|good morning|good afternoon|good evening|morning|evening|mingalabar|min ga la bar|မင်္ဂလာပါ|နေကောင်းလား|ဟယ်လို)(\s+(there|bot|ai|hosthub|friend|buddy|bro|sis))?$/.test(
+      q,
+    ) ||
+    /^how are you( doing| today)?$/.test(q) ||
+    /^whats? up$/.test(q)
+  ) {
+    return 'greeting';
+  }
+
+  if (
+    /^(thanks|thank you|thx|ty|appreciate it|awesome|great|nice|cool|ok|okay|got it|sounds good|perfect|good job|ကျေးဇူး|ကျေးဇူးတင်ပါတယ်|ဟုတ်ကဲ့|ကောင်းပါပြီ)(\s+(so much|a lot|bro|buddy|ai|bot))?$/.test(
+      q,
+    )
+  ) {
+    return 'gratitude';
+  }
+
+  if (
+    /^(who are you|what are you|what can you do|introduce yourself|are you gemini|are you ai|are you human|tell me about yourself|how can you help|မင်းဘယ်သူလဲ|ဘာတွေလုပ်နိုင်လဲ)$/.test(
+      q,
+    )
+  ) {
+    return 'identity';
+  }
+
+  if (
+    hasJsonDocs &&
+    /\b(json|file|attached|uploaded|data|record|records|dataset|summarize|summary|list all)\b|ဒီ json|ဖိုင်/.test(
+      q,
+    )
+  ) {
+    return 'json_query';
+  }
+
+  if (
+    /\b(add (a |my )?business|create (a |my )?page|list (a |my )?business|how to use hosthub|how does hosthub work|upload json|attach json|dark mode|light mode|change language|saved folder|my profile|community points)\b|လုပ်ငန်းစာမျက်နှာ|ဘယ်လိုထည့်/.test(
+      q,
+    )
+  ) {
+    return 'howto';
+  }
+
+  // Signals that the user is actually searching HostHub's US directory/community
+  const directorySignal =
+    /\b(mohinga|laphet|tea leaf|shan|noodle|restaurant|food|eat|dinner|lunch|breakfast|cafe|bakery|grocery|groceries|market|store|shop|lawyer|attorney|immigration|tps|asylum|visa|green card|legal|doctor|clinic|dental|dentist|vision|eye|hospital|health|tax|cpa|accounting|itin|real estate|realtor|house|apartment|rent|monastery|temple|pagoda|dhamma|faith|church|remittance|money|transfer|mechanic|auto|car|repair|beauty|salon|hair|education|school|tutor|youth|ngo|nonprofit|community|group|forum|post|phone|number|address|hours|open|near|where can i|find me|recommend a|ny|nyc|queens|brooklyn|elmhurst|manhattan|california|ca|texas|tx|indiana|in|fort wayne|indianapolis|maryland|md|ohio|oh|illinois|il|florida|fl|georgia|ga|washington|wa|minnesota|mn|nebraska|ne|massachusetts|ma|michigan|mi|colorado|co|pennsylvania|pa|north carolina|nc)\b|မုန့်ဟင်းခါး|စားသောက်ဆိုင်|ဆရာဝန်|ရှေ့နေ|ဘုန်းကြီးကျောင်း|ကားပြင်|ကုန်စုံ|ဖွင့်ချိန်|ဖုန်းနံပါတ်|လိပ်စာ/.test(
+      q,
+    );
+
+  if (directorySignal) {
+    return 'directory_search';
+  }
+
+  return 'general';
+}
+
 export interface WebsiteKnowledgeSummary {
   appName: string;
   tagline: string;
@@ -210,6 +286,7 @@ export function retrieveRagContext(params: {
   matchedJsonChunks: RagJsonChunk[];
   detectedKeywords: string[];
   normalizedCityHint: string | null;
+  intent: ChatIntent;
 } {
   const {
     query,
@@ -225,7 +302,22 @@ export function retrieveRagContext(params: {
     limit = 12,
   } = params;
 
+  const intent = classifyChatIntent(query, jsonDocs.length > 0);
   const { cleanedQuery, keywords } = extractSearchConcepts(query);
+
+  // Skip irrelevant directory dumping on pure greetings, gratitude, or identity chat
+  if (intent === 'greeting' || intent === 'gratitude' || intent === 'identity') {
+    return {
+      matchedListings: [],
+      matchedGroups: [],
+      matchedPosts: [],
+      matchedJsonChunks: [],
+      detectedKeywords: keywords,
+      normalizedCityHint: null,
+      intent,
+    };
+  }
+
   const { normalizedHint, expandedTerms, tokens, hasCityAlias } = resolveCityAliases(
     cleanedQuery || query,
     aiTraining?.synonyms ?? [],
@@ -296,22 +388,52 @@ export function retrieveRagContext(params: {
     );
   });
 
-  const bm25Scores = computeBm25Scores(corpusDocs, bm25Terms);
+  // Filter out pure short numeric tokens (e.g. "12" in "what is 12 * 12?") from matching addresses/phones/hours
+  const meaningfulNonNumeric = keywords.filter((kw) => !/^\d{1,3}$/.test(kw));
+  const bm25FilteredTerms =
+    intent === 'general'
+      ? bm25Terms.filter((t) => !/^\d{1,3}$/.test(t) && t.length >= 3)
+      : bm25Terms;
+
+  const bm25Scores = computeBm25Scores(corpusDocs, bm25FilteredTerms);
 
   // Channel 1: Fuzzy + synonym query match
   const fuzzyList = candidatePool.map((listing, idx) => {
-    let score = computeListingQueryMatch(
-      listing,
-      cleanedQuery || query,
-      tokens.length > 0 ? tokens : keywords,
-      allExpanded,
-      hasCityAlias,
-    );
+    let score =
+      intent === 'general' && meaningfulNonNumeric.length === 0
+        ? 0
+        : computeListingQueryMatch(
+            listing,
+            cleanedQuery || query,
+            tokens.length > 0 ? tokens : keywords,
+            allExpanded,
+            hasCityAlias,
+          );
     const hay = corpusDocs[idx];
-    for (const kw of keywords) {
-      if (hay.includes(kw)) score += 16;
+    const kwsForMatch = intent === 'general' ? meaningfulNonNumeric : keywords;
+    for (const kw of kwsForMatch) {
+      if (intent === 'general') {
+        const nameAndTags = normalizeText(
+          `${listing.name_en} ${listing.name_mm ?? ''} ${listing.city} ${listing.tags.join(' ')}`,
+        );
+        if (nameAndTags.includes(kw)) score += 16;
+      } else if (hay.includes(kw)) {
+        score += 16;
+      }
     }
-    return { id: listing.id, listing, score, bm25: bm25Scores[idx] };
+    if (intent === 'general') {
+      const nameNorm = normalizeText(`${listing.name_en} ${listing.name_mm ?? ''}`);
+      const hasNameHit = meaningfulNonNumeric.some((kw) => kw.length >= 3 && nameNorm.includes(kw));
+      if (!hasNameHit) {
+        score = 0;
+      }
+    }
+    return {
+      id: listing.id,
+      listing,
+      score,
+      bm25: intent === 'general' && score === 0 ? 0 : bm25Scores[idx],
+    };
   });
 
   const rrfScores = new Map<string, number>();
@@ -355,10 +477,13 @@ export function retrieveRagContext(params: {
     });
 
   const positiveMatches = combined.filter((c) => c.hasHit);
+  // Only include real matching listings — never dump random unrelated businesses into Gemini's context
   const chosen =
     positiveMatches.length > 0
       ? positiveMatches.slice(0, limit).map((c) => c.listing)
-      : combined.slice(0, Math.min(8, limit)).map((c) => c.listing);
+      : intent === 'directory_search' && keywords.length === 0
+        ? combined.slice(0, Math.min(6, limit)).map((c) => c.listing)
+        : [];
 
   const matchedListings: RagListingContext[] = chosen.map((l) => ({
     id: l.id,
@@ -424,6 +549,7 @@ export function retrieveRagContext(params: {
   const groupBm25 = computeBm25Scores(groupDocs, bm25Terms);
   const matchedGroups: RagGroupContext[] = groups
     .map((g, idx) => ({ g, score: groupBm25[idx] }))
+    .filter((x) => x.score > 0 || (intent === 'directory_search' && bm25Terms.length === 0))
     .sort((a, b) => b.score - a.score)
     .slice(0, 6)
     .map(({ g }) => ({
@@ -447,6 +573,7 @@ export function retrieveRagContext(params: {
     matchedJsonChunks,
     detectedKeywords: keywords,
     normalizedCityHint: normalizedHint,
+    intent,
   };
 }
 
@@ -476,8 +603,50 @@ export function buildGroundedRagFallback(params: {
   const qLower = normalizeText(query);
   const isMm = language === 'mm';
   const sources: string[] = [];
+  const intent = classifyChatIntent(query, matchedJsonChunks.length > 0);
+
+  if (intent === 'greeting') {
+    return {
+      answer: isMm
+        ? 'မင်္ဂလာပါ! ဘယ်လို ကူညီပေးရမလဲ? မြန်မာဆိုင်တွေ၊ ဝန်ဆောင်မှုတွေ ရှာတာပဲဖြစ်ဖြစ်၊ သိချင်တာရှိလို့ပဲဖြစ်ဖြစ် လွတ်လပ်စွာ မေးနိုင်ပါတယ်။'
+        : 'Hey there! What can I help you with today? Ask me anything—from finding Burmese places around the US to questions, ideas, or data you want to explore.',
+      recommendedSlugs: [],
+      followUpQuestions: isMm
+        ? ['Queens မှာ မုန့်ဟင်းခါး ဘယ်ဆိုင်ကောင်းလဲ?', 'HostHub ဘယ်လိုသုံးရမလဲ?']
+        : ['Where can I find great mohinga in Queens?', 'Help me find a Burmese doctor in NY'],
+      suggestedRoute: null,
+      sources: [],
+    };
+  }
+
+  if (intent === 'gratitude') {
+    return {
+      answer: isMm
+        ? 'ရပါတယ်ဗျာ! နောက်ထပ် သိချင်တာရှိရင် အချိန်မရွေး မေးလိုက်ပါ။'
+        : 'You’re welcome! Let me know anytime if you need anything else.',
+      recommendedSlugs: [],
+      followUpQuestions: [],
+      suggestedRoute: null,
+      sources: [],
+    };
+  }
+
+  if (intent === 'identity') {
+    return {
+      answer: isMm
+        ? 'ကျွန်တော်က HostHub AI လက်ထောက်ပါ။ အမေရိကန်တစ်ဝှမ်းက မြန်မာဝန်ဆောင်မှုတွေ ရှာဖွေပေးနိုင်သလို၊ အထွေထွေမေးခွန်းတွေ၊ ဘာသာပြန်တာတွေ၊ JSON ဖိုင်ထဲက အချက်အလက်တွေ စစ်ဆေးပေးတာမျိုးလည်း လုပ်ပေးနိုင်ပါတယ်။'
+        : 'I’m the HostHub AI Assistant. I can help you find Burmese-speaking restaurants, doctors, lawyers, and community groups across the US, answer everyday questions, translate between English and Burmese, or analyze any JSON data you paste or attach.',
+      recommendedSlugs: [],
+      followUpQuestions: isMm
+        ? ['NYC မှာ မြန်မာ TPS ရှေ့နေ ရှာပေးပါ', 'JSON ဖိုင် ဘယ်လိုထည့်မလဲ?']
+        : ['Find a Burmese TPS lawyer in NYC', 'How do I attach JSON data?'],
+      suggestedRoute: null,
+      sources: [],
+    };
+  }
 
   const isWebsiteHowTo =
+    intent === 'howto' ||
     /add.*business|create.*page|list.*business|how to use|how do i|hosthub|saved|favorite|group|forum|dark mode|theme|language|setting|profile|json|upload|attach|စာမျက်နှာ|လုပ်ငန်းထည့်|အသုံးပြု/.test(
       qLower,
     );
@@ -641,6 +810,20 @@ export function buildGroundedRagFallback(params: {
         : ['How do I add my business page?'],
       suggestedRoute: 'groups',
       sources,
+    };
+  }
+
+  if (intent === 'general') {
+    return {
+      answer: isMm
+        ? 'လက်ရှိ အဖြေပြန်ပေးရာမှာ ခဏနှောင့်နှေးနေပါတယ်။ ခဏနေမှ ပြန်မေးကြည့်ပေးပါ — မြန်မာဝန်ဆောင်မှုတွေ၊ ကွန်မြူနတီ ဂရုတွေ ဒါမှမဟုတ် JSON အချက်အလက်တွေနဲ့ ပတ်သက်ပြီးလည်း တိုက်ရိုက် ရှာပေးနိုင်ပါတယ်။'
+        : 'I ran into a brief hiccup reaching the AI right now. Try sending that again in a moment, or ask me about Burmese services, community groups, or your JSON data.',
+      recommendedSlugs: [],
+      followUpQuestions: isMm
+        ? ['Queens မှာ မုန့်ဟင်းခါး ဘယ်ဆိုင်ကောင်းလဲ?', 'HostHub ဘယ်လိုသုံးရမလဲ?']
+        : ['Where can I eat mohinga in Queens?', 'How do I add my business page?'],
+      suggestedRoute: null,
+      sources: [],
     };
   }
 

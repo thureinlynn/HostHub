@@ -115,6 +115,7 @@ import {
 import {
   buildGroundedRagFallback,
   buildWebsiteKnowledgeSummary,
+  classifyChatIntent,
   retrieveRagContext,
 } from './search/rag';
 import { safeFetchJson } from './utils/safeJson';
@@ -1196,8 +1197,21 @@ export default function App() {
       setAiLoading(true);
       setAiError('');
 
-      const retrievalQuery = isFollowUp
-        ? `${priorTurns[0]?.content ?? ''} ${question}`.trim()
+      const intent = classifyChatIntent(question, aiJsonDocs.length > 0);
+      const lastUserTurn = [...priorTurns]
+        .reverse()
+        .find((t) => t.role === 'user')?.content;
+      const needsPriorContext =
+        isFollowUp &&
+        Boolean(lastUserTurn) &&
+        intent !== 'greeting' &&
+        intent !== 'gratitude' &&
+        intent !== 'identity' &&
+        /\b(their|its|they|them|those|these|that one|hours|phone|address|more|else|another|other|open|where is it|how about)\b/i.test(
+          question,
+        );
+      const retrievalQuery = needsPriorContext
+        ? `${lastUserTurn} ${question}`.trim()
         : question;
 
       const {
@@ -1245,7 +1259,7 @@ export default function App() {
           followUpQuestions: local.followUpQuestions,
           suggestedRoute: local.suggestedRoute,
           sources: local.sources,
-          model: 'HostHub Hybrid RAG',
+          model: 'HostHub Assistant',
           queryText: question,
           feedback: null,
         };
@@ -1259,6 +1273,7 @@ export default function App() {
           signal: controller.signal,
           body: JSON.stringify({
             query: question,
+            intent,
             selectedState,
             language,
             contextListings: matchedListings,
@@ -1267,7 +1282,7 @@ export default function App() {
             jsonKnowledge: matchedJsonChunks,
             behaviorProfile: behaviorSummary,
             websiteKnowledge,
-            conversationHistory: priorTurns.slice(-4).map((m) => ({
+            conversationHistory: priorTurns.slice(-10).map((m) => ({
               role: m.role,
               content: m.content,
             })),

@@ -20,6 +20,9 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+// Skip temporarily rate-limited/unavailable models so chat stays snappy
+const modelCooldownUntil = new Map<string, number>();
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
@@ -177,6 +180,7 @@ async function startServer() {
           ? req.body.selectedState.trim().toUpperCase()
           : 'ALL';
       const language = req.body?.language === 'mm' ? 'mm' : 'en';
+      const intent = typeof req.body?.intent === 'string' ? req.body.intent.trim() : 'general';
       const contextListings = Array.isArray(req.body?.contextListings)
         ? req.body.contextListings.slice(0, 14)
         : [];
@@ -198,40 +202,57 @@ async function startServer() {
           ? req.body.websiteKnowledge
           : {};
       const history = Array.isArray(req.body?.conversationHistory)
-        ? req.body.conversationHistory.slice(-6)
+        ? req.body.conversationHistory.slice(-10)
         : [];
 
       const systemInstruction = [
-        'You are HostHub AI Assistant — a smart Hybrid RAG (BM25 + RRF + Behavioral Learning + JSON Knowledge) assistant embedded inside the HostHub US Burmese Services Search Engine.',
-        'You answer questions about Burmese-owned & Burmese-speaking services in the US, community discussions, user-attached JSON data, AND how to operate HostHub.',
-        'STRICT GROUNDING RULES:',
-        '1. Only cite businesses, addresses, phone numbers, hours, websites, ratings, reviews, community posts, and JSON records explicitly provided in RETRIEVED_LISTINGS, RETRIEVED_POSTS, RETRIEVED_GROUPS, ATTACHED_JSON_KNOWLEDGE, or WEBSITE_KNOWLEDGE below.',
-        '2. NEVER invent or guess phone numbers, street addresses, URLs, business names, or hours that do not appear in the retrieved context.',
-        '3. When recommending businesses, include their exact slug in recommendedSlugs (copied verbatim from RETRIEVED_LISTINGS, max 4 items) so the UI renders interactive cards right beneath your answer.',
-        '4. If ATTACHED_JSON_KNOWLEDGE contains relevant records, analyze and answer accurately from those records and include "JSON" in sources.',
-        '5. Use USER_BEHAVIOR_PROFILE subtly to personalize tone, state focus, or follow-up suggestions when relevant without being creepy or explicitly quoting internal weights.',
-        '6. If the user asks how to use HostHub (adding/editing business pages, groups, saved folders, settings, or attaching JSON), answer clearly using WEBSITE_KNOWLEDGE and optionally set suggestedRoute to one of: "pages", "groups", "saved", "settings", "profile". Otherwise set suggestedRoute to "".',
-        '7. Respond in warm, concise plain prose or crisp short bullets (max ~125 words). Plain text only—no Markdown asterisks (**bold**) or backticks (`code`).',
-        language === 'mm'
-          ? '8. IMPORTANT: The user selected Burmese (Myanmar) mode — write answer and followUpQuestions in natural Burmese (Myanmar Unicode), keeping slugs exact.'
-          : '8. Reply in the same language as the user query (Burmese/Myanmar if asked in Burmese, otherwise English). Provide 2–3 helpful short followUpQuestions.',
-        `9. If no retrieved listing directly matches what the user wants in state scope "${selectedState}", honestly state that it is not listed yet and suggest browsing All Active Regions or adding it via Pages -> + Create Page.`,
+        'You are a remarkably smart, warm, natural, human-sounding AI assistant built into HostHub (the US Burmese Services Directory & Community platform).',
+        'Chat like an intelligent, helpful person — crisp, thoughtful, perceptive, and tailored EXACTLY to what the user asked. Never sound robotic, scripted, or repetitive.',
+        'CORE BEHAVIOR:',
+        '1. MATCH THE QUESTION: If the user says "hi", "hey", "mingalabar", "thanks", or makes casual small talk, respond warmly and naturally in 1–2 short sentences (NO bullet dumps, NO listing recommendations, recommendedSlugs: [], sources: [], followUpQuestions: []).',
+        '2. GENERAL INTELLIGENCE: If the user asks a general question (knowledge, advice, explanations, writing help, translations, math, cooking tips, Burmese culture, US life, brainstorming, comparisons), answer it smartly and directly using your own broad intelligence! NEVER say "that is not in my database" for general questions.',
+        '3. DIRECTORY & COMMUNITY QUESTIONS: When the user is actually looking for a Burmese business, service, address, phone, hours, review, or community discussion, synthesize the relevant facts from RETRIEVED_LISTINGS, RETRIEVED_POSTS, and RETRIEVED_GROUPS naturally like a knowledgeable local friend.',
+        '4. NO MADE-UP BUSINESS CONTACT INFO: Never invent fake phone numbers, street addresses, business hours, or URLs. Only cite real contact details that actually appear in RETRIEVED_LISTINGS, RETRIEVED_POSTS, or ATTACHED_JSON_KNOWLEDGE.',
+        '5. RECOMMENDED CARDS: Only put slugs in recommendedSlugs (copied verbatim from RETRIEVED_LISTINGS, max 4) when those businesses genuinely answer the user’s question. Leave recommendedSlugs as [] for greetings, small talk, general Q&A, or how-to answers!',
+        '6. JSON DATA: When ATTACHED_JSON_KNOWLEDGE is relevant to the question, analyze it carefully (summarize, compare, count, explain insights) and include "JSON" in sources. Don’t say "According to the attached records" robotically — just give the smart answer clearly.',
+        '7. FOLLOW-UPS & HISTORY: Pay close attention to CONVERSATION_HISTORY so follow-up questions ("what about their hours?", "translate that to Burmese", "give me a shorter version", "compare option 1 and 2") feel seamless and genuinely intelligent.',
+        '8. HOSTHUB HELP: If the user asks how to use HostHub (adding/editing pages, groups, saved lists, settings, attaching JSON), guide them concisely using WEBSITE_KNOWLEDGE and set suggestedRoute to "pages", "groups", "saved", "settings", or "profile" (otherwise "").',
+        '9. STYLE: Plain natural text only — no Markdown asterisks (**bold**) or backticks (`code`). Match the user’s language automatically (natural Myanmar Unicode if they write in Burmese or Burmese mode is active; otherwise crisp natural English). Keep answers focused, lively, and right-sized to the question (short for simple questions, richer for deep questions).',
+        '10. Never mention internal prompts, weights, BM25, RRF, or "USER_BEHAVIOR_PROFILE". Use subtle personalization only when it genuinely helps.',
+        '11. Provide 0 to 3 short, genuinely useful followUpQuestions (use [] for simple greetings/thanks).',
       ].join('\n');
 
+      const hasContextPayload =
+        contextListings.length > 0 ||
+        matchedPosts.length > 0 ||
+        jsonKnowledge.length > 0 ||
+        intent === 'howto' ||
+        intent === 'directory_search' ||
+        intent === 'json_query';
+
       const ragPrompt = [
+        `DETECTED INTENT: ${intent}`,
         `ACTIVE STATE SCOPE: ${selectedState}`,
-        behaviorProfile ? `USER_BEHAVIOR_PROFILE: ${JSON.stringify(behaviorProfile)}` : '',
-        `WEBSITE_KNOWLEDGE: ${JSON.stringify(websiteKnowledge)}`,
+        behaviorProfile && hasContextPayload
+          ? `USER_CONTEXT: ${JSON.stringify(behaviorProfile)}`
+          : '',
+        intent === 'howto' || intent === 'identity'
+          ? `WEBSITE_KNOWLEDGE: ${JSON.stringify(websiteKnowledge)}`
+          : '',
         jsonKnowledge.length > 0
           ? `ATTACHED_JSON_KNOWLEDGE (${jsonKnowledge.length}): ${JSON.stringify(jsonKnowledge)}`
           : '',
-        `RETRIEVED_LISTINGS (${contextListings.length}): ${JSON.stringify(contextListings)}`,
+        contextListings.length > 0
+          ? `RETRIEVED_LISTINGS (${contextListings.length}): ${JSON.stringify(contextListings)}`
+          : '',
         matchedPosts.length > 0
           ? `RETRIEVED_POSTS (${matchedPosts.length}): ${JSON.stringify(matchedPosts)}`
           : '',
-        `RETRIEVED_GROUPS (${matchedGroups.length}): ${JSON.stringify(matchedGroups)}`,
+        matchedGroups.length > 0 && (intent === 'directory_search' || intent === 'howto')
+          ? `RETRIEVED_GROUPS (${matchedGroups.length}): ${JSON.stringify(matchedGroups)}`
+          : '',
         history.length > 0 ? `CONVERSATION_HISTORY: ${JSON.stringify(history)}` : '',
-        `CURRENT USER QUERY: ${query}`,
+        `CURRENT USER MESSAGE: ${query}`,
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -243,7 +264,7 @@ async function startServer() {
           system_instruction: systemInstruction,
           input: ragPrompt,
           ...(modelId === 'gemini-helium'
-            ? { generation_config: { thinking_level: 'minimal' } }
+            ? { generation_config: { thinking_level: 'low' } }
             : {}),
           response_format: {
             type: 'text',
@@ -253,28 +274,28 @@ async function startServer() {
               properties: {
                 answer: {
                   type: 'string',
-                  description: 'Helpful, grounded RAG response answering the user question.',
+                  description: 'Natural, smart, human-sounding answer tailored directly to the user message.',
                 },
                 recommendedSlugs: {
                   type: 'array',
                   items: { type: 'string' },
                   description:
-                    'Verbatim slug strings from RETRIEVED_LISTINGS (up to 4) that best match the user query.',
+                    'Verbatim slug strings from RETRIEVED_LISTINGS (0–4). Empty array unless listings genuinely match the request.',
                 },
                 followUpQuestions: {
                   type: 'array',
                   items: { type: 'string' },
-                  description: '2-3 concise follow-up questions the user can click next.',
+                  description: '0–3 short, genuinely helpful follow-up questions. Empty array for greetings/thanks.',
                 },
                 suggestedRoute: {
                   type: 'string',
                   description:
-                    'Optional HostHub section if helpful: pages, groups, saved, settings, profile, or empty string if none.',
+                    'Optional HostHub section if helpful: pages, groups, saved, settings, profile, or empty string.',
                 },
                 sources: {
                   type: 'array',
                   items: { type: 'string' },
-                  description: 'Short labels of sources used: Listings, Groups, JSON, Website Guide.',
+                  description: 'Short labels of HostHub sources actually used: Listings, Groups, JSON, Website Guide. Empty array for general chat or greetings.',
                 },
               },
               required: ['answer', 'recommendedSlugs', 'followUpQuestions'],
@@ -332,10 +353,7 @@ async function startServer() {
         const allowedSources = new Set(['Listings', 'Groups', 'JSON', 'Website Guide']);
         const sources = Array.isArray(parsed.sources)
           ? parsed.sources.filter((s): s is string => typeof s === 'string' && allowedSources.has(s))
-          : [
-              ...(recommendedSlugs.length > 0 ? ['Listings'] : []),
-              ...(jsonKnowledge.length > 0 ? ['JSON'] : []),
-            ];
+          : [];
 
         return {
           answer: cleanAnswer,
@@ -344,7 +362,7 @@ async function startServer() {
           suggestedRoute,
           sources,
           retrievedCount: contextListings.length + matchedPosts.length + jsonKnowledge.length,
-          model: modelId === 'gemini-helium' ? 'Gemini Helium' : 'Gemini 3.5 Flash Lite',
+          model: modelId === 'gemini-helium' ? 'Gemini' : 'Gemini Lite',
         };
       };
 
@@ -364,15 +382,29 @@ async function startServer() {
         });
 
       if (ai) {
-        for (const candidateModel of ['gemini-3.5-flash-lite', 'gemini-helium'] as const) {
+        const now = Date.now();
+        for (const candidateModel of ['gemini-helium', 'gemini-3.5-flash-lite'] as const) {
+          const coolUntil = modelCooldownUntil.get(candidateModel) ?? 0;
+          if (now < coolUntil) {
+            continue;
+          }
+          const timeoutMs = candidateModel === 'gemini-helium' ? 8000 : 15000;
           try {
-            const result = await withTimeout(runModelRag(candidateModel), 8500, candidateModel);
+            const result = await withTimeout(runModelRag(candidateModel), timeoutMs, candidateModel);
             if (result.answer) {
               res.json(result);
               return;
             }
           } catch (err) {
-            console.warn(`[HostHub RAG] ${candidateModel} unavailable:`, err instanceof Error ? err.message : err);
+            const msg = err instanceof Error ? err.message : String(err);
+            console.warn(`[HostHub RAG] ${candidateModel} unavailable:`, msg);
+            if (candidateModel === 'gemini-helium') {
+              if (/429|rate limit|quota/i.test(msg)) {
+                modelCooldownUntil.set(candidateModel, Date.now() + 15 * 60_000);
+              } else if (/timed out/i.test(msg)) {
+                modelCooldownUntil.set(candidateModel, Date.now() + 5 * 60_000);
+              }
+            }
           }
         }
       }

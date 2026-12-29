@@ -302,11 +302,9 @@ export function AiSearchPanel({
                 <div key={`a-${idx}`} className="space-y-2.5">
                   <div className="rounded-2xl rounded-tl-sm bg-slate-50/90 dark:bg-slate-800/75 border border-slate-200/80 dark:border-slate-700/80 px-3.5 py-3 text-xs sm:text-[13px] text-slate-800 dark:text-slate-100 leading-relaxed space-y-2">
                     <div className="whitespace-pre-line">{turn.content}</div>
-                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60 dark:border-slate-700/60 text-[10px] text-slate-500 dark:text-slate-400">
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/50 dark:border-slate-700/50 text-[10px] text-slate-500 dark:text-slate-400">
                       <span className="truncate">
-                        {turn.sources && turn.sources.length > 0
-                          ? turn.sources.join(' · ')
-                          : turn.model || 'HostHub RAG'}
+                        {turn.sources && turn.sources.length > 0 ? turn.sources.join(' · ') : ''}
                       </span>
                       <div className="flex items-center gap-1 shrink-0">
                         <button
