@@ -24,8 +24,8 @@ export function CountrySelector({ value, onChange, compact = false }: CountrySel
         onChange={(e) => onChange(e.target.value as CountryOption)}
         className={`appearance-none bg-transparent text-slate-800 dark:text-slate-100 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 rounded-lg cursor-pointer transition-colors hover:bg-slate-100/80 dark:hover:bg-slate-800/80 ${
           compact
-            ? 'pl-7 pr-6 py-1.5 text-xs min-h-[36px] max-w-[116px] sm:max-w-none truncate'
-            : 'pl-8 pr-7 py-2 text-sm min-h-[40px]'
+            ? 'pl-7 pr-6 py-1.5 text-xs min-h-[36px] max-w-[108px] sm:max-w-none truncate'
+            : 'pl-8 pr-6 py-2 text-xs sm:text-sm min-h-[40px] max-w-[116px] sm:max-w-none truncate'
         }`}
       >
         {COUNTRY_OPTIONS.map((option) => (

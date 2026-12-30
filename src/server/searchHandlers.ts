@@ -4,7 +4,9 @@ import {
   buildNaturalMyanmarQuery,
   decodeHtmlEntities,
   deduplicateRawResults,
+  expandBurmeseSearchFallback,
   hasMyanmarUnicode,
+  unwrapSearchResultUrl,
 } from '../utils/myanmarFilter';
 
 export interface ApiRequestLike {
@@ -23,7 +25,24 @@ const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const BOT_UA = 'HostHubSearchBot/1.0 (https://hosthub.app; contact@hosthub.app)';
 
-let geminiGroundingCooldownUntil = 0;
+let invalidEnvSerperUntil = 0;
+let heliumCooldownUntil = 0;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
 
 function getGeminiApiKey(): string {
   const apiKey = process.env.GEMINI_API_KEY?.trim() || '';
@@ -221,76 +240,68 @@ async function querySerperEngine(
   }
 }
 
-async function queryGeminiGoogleGrounding(
-  cleanQuery: string,
-  country: string,
+async function fetchBingRssFeed(
+  url: string,
+  sourceEngine: 'Bing' | 'Bing News',
+  limit = 10,
 ): Promise<RawSearchResult[]> {
-  const ai = getGeminiClient();
-  if (!ai || Date.now() < geminiGroundingCooldownUntil) {
-    return [];
-  }
-
   try {
-    const prompt = [
-      `Find live, real web pages for the Myanmar diaspora matching: "${cleanQuery}"`,
-      country !== 'Global' ? `Region focus: ${country}.` : '',
-      'List relevant verified websites, clinics, legal services, housing guides, jobs, restaurants, or news with clear descriptions.',
-    ]
-      .filter(Boolean)
-      .join(' ');
+    const res = await fetchWithTimeout(
+      url,
+      {
+        headers: {
+          'User-Agent': BROWSER_UA,
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      },
+      5500,
+    );
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const items = Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, limit);
+    const out: RawSearchResult[] = [];
 
-    const interaction = await Promise.race([
-      ai.interactions.create({
-        model: 'gemini-helium',
-        store: false,
-        generation_config: { thinking_level: 'minimal' },
-        tools: [{ type: 'google_search' }],
-        input: prompt,
-      }),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Gemini grounding timeout')), 4000),
-      ),
-    ]);
-
-    const rawOutputs = (interaction as { outputs?: Array<Record<string, unknown>> }).outputs ?? [];
-    const results: RawSearchResult[] = [];
-
-    for (const out of rawOutputs) {
-      const annotations = Array.isArray(out.annotations)
-        ? (out.annotations as Array<{
-            type?: string;
-            url?: string;
-            title?: string;
-            start_index?: number;
-            end_index?: number;
-          }>)
-        : [];
-      const textBody = typeof out.text === 'string' ? out.text : '';
-      for (const ann of annotations) {
-        if (ann.type === 'url_citation' && ann.url && ann.title) {
-          const sliceStart = Math.max(0, (ann.start_index ?? 0) - 160);
-          const sliceEnd = Math.min(textBody.length, (ann.end_index ?? 0) + 180);
-          const contextSnippet =
-            textBody.slice(sliceStart, sliceEnd).replace(/\s+/g, ' ').trim() ||
-            `${ann.title} — grounded via Google Search.`;
-          results.push({
-            title: ann.title,
-            link: ann.url,
-            snippet: contextSnippet,
-            sourceEngine: 'Google Search',
-          });
-        }
-      }
+    for (const m of items) {
+      const block = m[1];
+      const title = stripTags(extractTagContent(block, 'title'));
+      const rawLink = extractTagContent(block, 'link');
+      const link = unwrapSearchResultUrl(rawLink);
+      const desc = stripTags(extractTagContent(block, 'description'));
+      const pubDate = extractTagContent(block, 'pubDate');
+      if (!title || !link || !/^https?:\/\//i.test(link)) continue;
+      out.push({
+        title,
+        link,
+        snippet: desc.slice(0, 260) || title,
+        date: formatRssDate(pubDate),
+        sourceEngine,
+      });
     }
-
-    return results;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
-    if (msg.includes('429') || msg.toLowerCase().includes('quota') || msg.toLowerCase().includes('rate')) {
-      geminiGroundingCooldownUntil = Date.now() + 5 * 60 * 1000;
-    }
+    return out;
+  } catch {
     return [];
   }
+}
+
+async function queryBingEngine(
+  baseQuery: string,
+  country: CountryOption,
+): Promise<RawSearchResult[]> {
+  const focused = extractSearchTerms(baseQuery).slice(0, 5).join(' ') || baseQuery;
+  const searchQuery = buildNaturalMyanmarQuery(focused, country, false);
+
+  const webUrl = `https://www.bing.com/search?q=${encodeURIComponent(searchQuery)}&format=rss`;
+  const newsUrl = `https://www.bing.com/news/search?q=${encodeURIComponent(searchQuery)}&format=rss`;
+
+  const [webRes, newsRes] = await Promise.allSettled([
+    fetchBingRssFeed(webUrl, 'Bing', 10),
+    fetchBingRssFeed(newsUrl, 'Bing News', 8),
+  ]);
+
+  return [
+    ...(webRes.status === 'fulfilled' ? webRes.value : []),
+    ...(newsRes.status === 'fulfilled' ? newsRes.value : []),
+  ];
 }
 
 async function fetchGoogleNewsFeed(
@@ -663,8 +674,9 @@ function rankResults(
 ): RawSearchResult[] {
   const engineWeight: Record<string, number> = {
     Google: 40,
-    'Google Search': 36,
-    'Google News': 24,
+    Bing: 32,
+    'Google News': 26,
+    'Bing News': 24,
     'Google News MM': 22,
     OpenStreetMap: 20,
     Wikipedia: 16,
@@ -744,18 +756,29 @@ export async function handleLiveSearch(
       return;
     }
 
-    const baseQuery = (rewrittenQuery || rawQuery).trim();
+    const expandedLocal =
+      !rewrittenQuery && hasMyanmarUnicode(rawQuery)
+        ? expandBurmeseSearchFallback(rawQuery, country)
+        : '';
+    const baseQuery = (rewrittenQuery || expandedLocal || rawQuery).trim();
     const queryTerms = Array.from(
       new Set([...extractSearchTerms(rawQuery), ...extractSearchTerms(baseQuery)]),
     );
 
-    const serperPromise = serperKey
-      ? querySerperEngine(enhancedQuery || baseQuery, serperKey, gl)
-      : Promise.resolve({ results: [] as RawSearchResult[], status: 'not_configured' as const });
+    const shouldSkipEnvSerper = !clientKeyProvided && Date.now() < invalidEnvSerperUntil;
+    const serperPromise =
+      serperKey && !shouldSkipEnvSerper
+        ? querySerperEngine(enhancedQuery || baseQuery, serperKey, gl).then((r) => {
+            if (!clientKeyProvided && r.status === 'invalid_key') {
+              invalidEnvSerperUntil = Date.now() + 10 * 60 * 1000;
+            }
+            return r;
+          })
+        : Promise.resolve({ results: [] as RawSearchResult[], status: 'not_configured' as const });
 
     const [
       serperRes,
-      groundingRes,
+      bingRes,
       googleNewsRes,
       wikiRes,
       ddgRes,
@@ -763,7 +786,7 @@ export async function handleLiveSearch(
       mmFeedsRes,
     ] = await Promise.all([
       serperPromise,
-      queryGeminiGoogleGrounding(baseQuery, country),
+      queryBingEngine(baseQuery, country),
       queryGoogleNewsEngine(baseQuery, rawQuery, country),
       queryWikipediaEngine(baseQuery, rawQuery, country),
       queryDuckDuckGoEngine(baseQuery, country),
@@ -773,7 +796,7 @@ export async function handleLiveSearch(
 
     const combined: RawSearchResult[] = [
       ...serperRes.results,
-      ...groundingRes,
+      ...bingRes,
       ...googleNewsRes,
       ...osmRes,
       ...wikiRes,
@@ -824,7 +847,9 @@ export async function handleRewriteQuery(
   try {
     const body = readJsonBody(req.body);
     const query = typeof body.query === 'string' ? body.query.trim() : '';
-    const country = typeof body.country === 'string' ? body.country.trim() : 'Global';
+    const country = (
+      typeof body.country === 'string' && body.country.trim() ? body.country.trim() : 'Global'
+    ) as CountryOption;
     const category = typeof body.category === 'string' ? body.category.trim() : 'all';
 
     if (!query) {
@@ -832,49 +857,73 @@ export async function handleRewriteQuery(
       return;
     }
 
+    const localFallback = {
+      rewrittenQuery: hasMyanmarUnicode(query)
+        ? expandBurmeseSearchFallback(query, country)
+        : query,
+      detectedLanguage: hasMyanmarUnicode(query) ? ('mm' as const) : ('en' as const),
+    };
+
     const ai = getGeminiClient();
     if (!ai) {
-      res.status(503).json({
-        error: 'GEMINI_API_KEY is not configured in Secrets yet.',
-      });
+      res.json(localFallback);
       return;
     }
 
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      store: false,
-      generation_config: { thinking_level: 'minimal' },
-      system_instruction: [
-        'You optimize search queries for HostHub, a Myanmar-focused meta-search engine for the global Myanmar diaspora.',
-        'Given a user query (in English, Burmese Unicode, or mixed), rewrite it into concise, high-signal Google search keywords without adding boolean operators (HostHub appends Myanmar/country clauses separately).',
-        'Translate Burmese-only concepts into clean bilingual English + key Burmese terms when helpful (e.g., "နယူးယောက် ရှေ့နေ" -> "immigration lawyer New York", "တိုကျို ဆေးခန်း" -> "medical clinic doctor Tokyo").',
-        'Keep proper nouns, cities, and visa types intact.',
-      ].join(' '),
-      input: JSON.stringify({ query, country, category }),
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            rewrittenQuery: { type: 'string' },
-            detectedLanguage: { type: 'string', enum: ['en', 'mm', 'mixed'] },
-            intentNote: { type: 'string' },
-          },
-          required: ['rewrittenQuery', 'detectedLanguage'],
-        },
-      },
-    });
+    const candidates: ReadonlyArray<'gemini-3.5-flash-lite' | 'gemini-helium'> =
+      Date.now() < heliumCooldownUntil
+        ? ['gemini-3.5-flash-lite']
+        : ['gemini-3.5-flash-lite', 'gemini-helium'];
 
-    const raw = interaction.output_text?.trim();
-    if (!raw) {
-      res.status(502).json({ error: 'Gemini returned an empty query rewrite.' });
-      return;
+    for (const model of candidates) {
+      try {
+        const interaction = await withTimeout(
+          ai.interactions.create({
+            model,
+            store: false,
+            ...(model === 'gemini-helium'
+              ? { generation_config: { thinking_level: 'minimal' } }
+              : {}),
+            system_instruction: [
+              'You optimize search queries for HostHub, a Myanmar-focused meta-search engine for the global Myanmar diaspora.',
+              'Given a user query (in English, Burmese Unicode, or mixed), rewrite it into concise, high-signal Google search keywords without adding boolean operators (HostHub appends Myanmar/country clauses separately).',
+              'Translate Burmese-only concepts into clean bilingual English + key Burmese terms when helpful (e.g., "နယူးယောက် ရှေ့နေ" -> "immigration lawyer New York", "တိုကျို ဆေးခန်း" -> "medical clinic doctor Tokyo").',
+              'Keep proper nouns, cities, and visa types intact.',
+            ].join(' '),
+            input: JSON.stringify({ query, country, category }),
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  rewrittenQuery: { type: 'string' },
+                  detectedLanguage: { type: 'string', enum: ['en', 'mm', 'mixed'] },
+                  intentNote: { type: 'string' },
+                },
+                required: ['rewrittenQuery', 'detectedLanguage'],
+              },
+            },
+          }),
+          3000,
+          model,
+        );
+
+        const raw = interaction.output_text?.trim();
+        if (raw) {
+          res.json(JSON.parse(raw));
+          return;
+        }
+      } catch {
+        if (model === 'gemini-helium') {
+          heliumCooldownUntil = Date.now() + 10 * 60 * 1000;
+        }
+      }
     }
-    res.json(JSON.parse(raw));
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Query rewrite failed.';
-    res.status(502).json({ error: message });
+
+    res.json(localFallback);
+  } catch {
+    res.status(200).json({ rewrittenQuery: '', detectedLanguage: 'en' });
   }
 }
 
@@ -933,26 +982,16 @@ export async function handleSummarizeResults(
       sourcesText,
     ].join('\n');
 
-    const withTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
-      new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
-        promise.then(
-          (val) => {
-            clearTimeout(timer);
-            resolve(val);
-          },
-          (err) => {
-            clearTimeout(timer);
-            reject(err);
-          },
-        );
-      });
-
     let summary = '';
     let usedModel = 'Gemini';
     let lastError: unknown = null;
 
-    for (const candidate of ['gemini-helium', 'gemini-3.5-flash-lite'] as const) {
+    const candidates: ReadonlyArray<'gemini-3.5-flash-lite' | 'gemini-helium'> =
+      Date.now() < heliumCooldownUntil
+        ? ['gemini-3.5-flash-lite']
+        : ['gemini-3.5-flash-lite', 'gemini-helium'];
+
+    for (const candidate of candidates) {
       try {
         const interaction = await withTimeout(
           ai.interactions.create({
@@ -964,7 +1003,7 @@ export async function handleSummarizeResults(
             system_instruction: systemInstruction,
             input: prompt,
           }),
-          16000,
+          9000,
           candidate,
         );
         const text = interaction.output_text?.trim() || '';
@@ -975,6 +1014,9 @@ export async function handleSummarizeResults(
         }
       } catch (err) {
         lastError = err;
+        if (candidate === 'gemini-helium') {
+          heliumCooldownUntil = Date.now() + 10 * 60 * 1000;
+        }
       }
     }
 

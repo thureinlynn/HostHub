@@ -18,6 +18,7 @@ export type CategoryId =
   | 'news';
 
 export type SummaryLanguage = 'en' | 'mm';
+export type UiLanguage = 'en' | 'mm';
 
 export type MyanmarRelevanceReason =
   | 'Myanmar Unicode'
@@ -50,8 +51,24 @@ export interface SearchResult {
   categoryTag?: CategoryId;
 }
 
+export interface VerifiedListing {
+  id: string;
+  name: string;
+  category: Exclude<CategoryId, 'all'>;
+  country: Exclude<CountryOption, 'Global'>;
+  city: string;
+  description: string;
+  phone?: string;
+  websiteUrl?: string;
+  facebookUrl?: string;
+  isVerified: boolean;
+  userSubmitted?: boolean;
+  createdAt?: string;
+}
+
 export interface SearchResponse {
   results: SearchResult[];
+  verifiedResults: VerifiedListing[];
   totalUnfilteredCount: number;
   rawQuery: string;
   rewrittenQuery?: string;
@@ -72,6 +89,7 @@ export interface AISummaryResponse {
 export interface AppSettings {
   serperApiKey: string;
   summaryLanguage: SummaryLanguage;
+  uiLanguage: UiLanguage;
 }
 
 export interface SearchHistoryItem {

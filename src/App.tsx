@@ -1,4 +1,14 @@
-import { Moon, Settings, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles } from 'lucide-react';
+import {
+  CheckCircle2,
+  Globe,
+  Moon,
+  PlusCircle,
+  Settings,
+  ShieldCheck,
+  ShieldOff,
+  Sparkles,
+  Sun,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AISummaryPanel } from './components/AISummaryPanel';
 import { CategoryChips } from './components/CategoryChips';
@@ -6,6 +16,9 @@ import { LoadingSkeleton } from './components/LoadingSkeleton';
 import { ResultCard } from './components/ResultCard';
 import { SearchBar } from './components/SearchBar';
 import { SettingsModal } from './components/SettingsModal';
+import { SubmitListingModal } from './components/SubmitListingModal';
+import { VerifiedDirectorySection } from './components/VerifiedDirectorySection';
+import { UI_COPY } from './i18n/translations';
 import { generateAISummary, rewriteSearchQuery } from './services/aiService';
 import { executeMetaSearch } from './services/searchService';
 import type {
@@ -16,16 +29,20 @@ import type {
   SearchHistoryItem,
   SearchResponse,
   SummaryLanguage,
+  UiLanguage,
+  VerifiedListing,
 } from './types/search';
 import { addSearchHistoryItem, CATEGORY_DEFINITIONS } from './utils/myanmarFilter';
 
 const SETTINGS_STORAGE_KEY = 'hosthub_settings_v1';
 const HISTORY_STORAGE_KEY = 'hosthub_recent_searches_v1';
 const THEME_STORAGE_KEY = 'hosthub_theme';
+const USER_LISTINGS_STORAGE_KEY = 'hosthub_user_listings_v1';
 
 const DEFAULT_SETTINGS: AppSettings = {
   serperApiKey: '',
   summaryLanguage: 'en',
+  uiLanguage: 'en',
 };
 
 function loadInitialSettings(): AppSettings {
@@ -36,6 +53,7 @@ function loadInitialSettings(): AppSettings {
     return {
       serperApiKey: typeof parsed.serperApiKey === 'string' ? parsed.serperApiKey : '',
       summaryLanguage: parsed.summaryLanguage === 'mm' ? 'mm' : 'en',
+      uiLanguage: parsed.uiLanguage === 'mm' ? 'mm' : 'en',
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -47,38 +65,88 @@ function loadInitialHistory(): SearchHistoryItem[] {
     const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(0, 10) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is SearchHistoryItem =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof item.query === 'string' &&
+              item.query.trim().length > 0,
+          ),
+      )
+      .map((item, idx) => ({
+        id: typeof item.id === 'string' && item.id ? item.id : `hist-${idx}`,
+        query: item.query.trim(),
+        country: (typeof item.country === 'string' && item.country
+          ? item.country
+          : 'Global') as CountryOption,
+        category: (typeof item.category === 'string' && item.category
+          ? item.category
+          : 'all') as CategoryId,
+        timestamp: typeof item.timestamp === 'number' ? item.timestamp : Date.now(),
+      }))
+      .slice(0, 10);
+  } catch {
+    return [];
+  }
+}
+
+function loadUserListings(): VerifiedListing[] {
+  try {
+    const raw = localStorage.getItem(USER_LISTINGS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is VerifiedListing =>
+        Boolean(
+          item &&
+            typeof item === 'object' &&
+            typeof item.id === 'string' &&
+            typeof item.name === 'string' &&
+            typeof item.city === 'string' &&
+            typeof item.country === 'string' &&
+            typeof item.description === 'string',
+        ),
+    );
   } catch {
     return [];
   }
 }
 
 const STARTER_EXAMPLES: Array<{
-  label: string;
+  labelEn: string;
+  labelMm: string;
   query: string;
   country: CountryOption;
   category: CategoryId;
 }> = [
   {
-    label: 'US immigration lawyer',
+    labelEn: 'US immigration lawyer',
+    labelMm: 'အမေရိကန် ရှေ့နေ',
     query: 'immigration lawyer',
     country: 'United States',
     category: 'lawyers',
   },
   {
-    label: 'Bangkok condo rental',
+    labelEn: 'Bangkok condo rental',
+    labelMm: 'ဘန်ကောက် အခန်းငှား',
     query: 'Bangkok condo rental',
     country: 'Thailand',
     category: 'housing',
   },
   {
-    label: 'Singapore S Pass jobs',
-    query: 'Singapore S Pass jobs',
+    labelEn: 'Singapore Burmese food',
+    labelMm: 'စင်ကာပူ မြန်မာအစားအစာ',
+    query: 'Burmese restaurant Peninsula Plaza',
     country: 'Singapore',
-    category: 'jobs',
+    category: 'food',
   },
   {
-    label: 'တိုကျို ဆေးခန်း (Tokyo doctor)',
+    labelEn: 'Tokyo doctor clinic',
+    labelMm: 'တိုကျို ဆေးခန်း',
     query: 'တိုကျို ဆေးခန်း',
     country: 'Japan',
     category: 'doctors',
@@ -123,7 +191,9 @@ export function App() {
   });
   const [settings, setSettings] = useState<AppSettings>(loadInitialSettings);
   const [history, setHistory] = useState<SearchHistoryItem[]>(loadInitialHistory);
+  const [userListings, setUserListings] = useState<VerifiedListing[]>(loadUserListings);
 
+  const [uiLanguage, setUiLanguage] = useState<UiLanguage>(settings.uiLanguage);
   const [query, setQuery] = useState('');
   const [country, setCountry] = useState<CountryOption>('Global');
   const [activeCategory, setActiveCategory] = useState<CategoryId>('all');
@@ -143,7 +213,11 @@ export function App() {
 
   const [highlightedPos, setHighlightedPos] = useState<number | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isSubmitListingOpen, setIsSubmitListingOpen] = useState(false);
+  const [recentAddedListing, setRecentAddedListing] = useState<VerifiedListing | null>(null);
+
   const activeRunIdRef = useRef(0);
+  const t = UI_COPY[uiLanguage];
 
   useEffect(() => {
     const root = document.documentElement;
@@ -161,6 +235,7 @@ export function App() {
 
   const persistSettings = (next: AppSettings) => {
     setSettings(next);
+    setUiLanguage(next.uiLanguage);
     setSummaryLanguage(next.summaryLanguage);
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
@@ -175,6 +250,18 @@ export function App() {
       localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(next));
     } catch {
       // ignore storage failure
+    }
+  };
+
+  const handleToggleUiLanguage = (nextLang: UiLanguage) => {
+    const updated: AppSettings = {
+      ...settings,
+      uiLanguage: nextLang,
+      summaryLanguage: nextLang,
+    };
+    persistSettings(updated);
+    if (searchResponse && searchResponse.results.length > 0) {
+      void runSummaryForResponse(searchResponse, nextLang, activeRunIdRef.current);
     }
   };
 
@@ -227,6 +314,7 @@ export function App() {
       targetStrict?: boolean;
       targetSettings?: AppSettings;
       targetSummaryLang?: SummaryLanguage;
+      targetUserListings?: VerifiedListing[];
       saveHistory?: boolean;
     }) => {
       const clean = opts.queryText.trim();
@@ -238,6 +326,7 @@ export function App() {
       const effectiveStrict = opts.targetStrict ?? strictFilter;
       const effectiveSettings = opts.targetSettings ?? settings;
       const effectiveLang = opts.targetSummaryLang ?? summaryLanguage;
+      const effectiveListings = opts.targetUserListings ?? userListings;
 
       setHasSearched(true);
       setIsSearching(true);
@@ -280,6 +369,7 @@ export function App() {
           category: effectiveCategory,
           serperApiKey: effectiveSettings.serperApiKey,
           strictMyanmarFilter: effectiveStrict,
+          userSubmittedListings: effectiveListings,
         });
 
         if (activeRunIdRef.current !== runId) return;
@@ -296,7 +386,15 @@ export function App() {
         setIsSummarizing(false);
       }
     },
-    [country, activeCategory, strictFilter, settings, summaryLanguage, runSummaryForResponse],
+    [
+      country,
+      activeCategory,
+      strictFilter,
+      settings,
+      summaryLanguage,
+      userListings,
+      runSummaryForResponse,
+    ],
   );
 
   const handleCategorySelect = (catId: CategoryId) => {
@@ -378,21 +476,33 @@ export function App() {
     }
   };
 
-  const providerLabel = searchResponse?.enginesUsed?.includes('Google')
-    ? 'Live Search · Google + Web'
-    : 'Live Search · Multi-Engine';
+  const handleAddUserListing = (listing: VerifiedListing) => {
+    const nextListings = [listing, ...userListings];
+    setUserListings(nextListings);
+    setRecentAddedListing(listing);
+    try {
+      localStorage.setItem(USER_LISTINGS_STORAGE_KEY, JSON.stringify(nextListings));
+    } catch {
+      // ignore storage error
+    }
+  };
+
+  const isCompletelyEmpty =
+    Boolean(searchResponse) &&
+    searchResponse!.results.length === 0 &&
+    searchResponse!.verifiedResults.length === 0;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFB] dark:bg-[#0B0F14] text-slate-900 dark:text-slate-100">
-      {/* Top Bar: Compact sticky bar in Results mode, clean minimal bar on Home */}
+    <div className="min-h-screen flex flex-col hosthub-mesh text-slate-900 dark:text-slate-100 overflow-x-clip">
+      {/* Top Bar */}
       <header
         className={`${
           hasSearched
-            ? 'sticky top-0 z-30 bg-[#F8FAFB]/95 dark:bg-[#0B0F14]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800'
+            ? 'sticky top-0 z-30 bg-[#F6F9FC]/90 dark:bg-[#080C12]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80'
             : 'border-b border-transparent'
         }`}
       >
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4 sm:gap-8">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 py-3 flex items-center justify-between gap-2 sm:gap-6">
           {/* Brand Zone */}
           <button
             type="button"
@@ -400,8 +510,12 @@ export function App() {
             aria-label="HostHub Home"
             className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-600/40 rounded-lg"
           >
-            <HostHubSymbol size={hasSearched ? 30 : 32} />
-            {hasSearched && <HostHubWordmark height={19} />}
+            <HostHubSymbol size={hasSearched ? 28 : 32} />
+            {hasSearched && (
+              <span className="hidden sm:inline-flex">
+                <HostHubWordmark height={19} />
+              </span>
+            )}
           </button>
 
           {/* Compact Search Bar in Results View */}
@@ -411,6 +525,7 @@ export function App() {
                 compact
                 query={query}
                 country={country}
+                uiLanguage={uiLanguage}
                 onQueryChange={setQuery}
                 onCountryChange={handleCountryChange}
                 onSubmit={(q) => void runSearch({ queryText: q ?? query })}
@@ -420,24 +535,61 @@ export function App() {
           )}
 
           {/* Action Zone */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Submit a Listing CTA Button */}
             <button
               type="button"
-              onClick={() => setIsSettingsOpen(true)}
-              data-testid="provider-status-pill"
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => setIsSubmitListingOpen(true)}
+              data-testid="submit-listing-btn"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-teal-600 via-emerald-600 to-teal-700 hover:from-teal-500 hover:via-emerald-500 hover:to-teal-600 shadow-sm shadow-teal-600/20 hover:shadow-md active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap shrink-0 myanmar-text"
             >
-              {providerLabel}
+              <PlusCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">{t.submitListing}</span>
+              <span className="sm:hidden">{uiLanguage === 'mm' ? 'ထည့်မည်' : 'Submit'}</span>
             </button>
+
+            {/* Language Toggle (EN / မြန်မာ) */}
+            <div
+              role="group"
+              aria-label={t.switchLangLabel}
+              data-testid="ui-language-toggle"
+              className="inline-flex items-center p-0.5 rounded-xl bg-white/90 dark:bg-[#111824] border border-slate-200/90 dark:border-slate-800 shadow-2xs shrink-0"
+            >
+              <Globe className="w-3.5 h-3.5 text-slate-400 ml-1.5 mr-1 hidden sm:block" aria-hidden="true" />
+              <button
+                type="button"
+                data-testid="ui-lang-en-btn"
+                onClick={() => handleToggleUiLanguage('en')}
+                className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer leading-none ${
+                  uiLanguage === 'en'
+                    ? 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
+                }`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                data-testid="ui-lang-mm-btn"
+                onClick={() => handleToggleUiLanguage('mm')}
+                className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer leading-relaxed ${
+                  uiLanguage === 'mm'
+                    ? 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
+                }`}
+              >
+                မြန်မာ
+              </button>
+            </div>
 
             <button
               type="button"
               onClick={() => setDarkMode((prev) => !prev)}
               aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
               data-testid="theme-toggle-btn"
-              className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer min-h-[40px] min-w-[40px] inline-flex items-center justify-center"
+              className="p-2 rounded-xl bg-white/80 dark:bg-[#111824]/80 border border-slate-200/80 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-teal-400/60 hover:text-teal-700 dark:hover:text-teal-300 transition-all cursor-pointer min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-[38px] inline-flex items-center justify-center"
             >
-              <Moon className="w-4 h-4" />
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
             <button
@@ -445,20 +597,21 @@ export function App() {
               onClick={() => setIsSettingsOpen(true)}
               aria-label="Open Search Settings"
               data-testid="settings-btn"
-              className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer min-h-[40px] min-w-[40px] inline-flex items-center justify-center"
+              className="p-2 rounded-xl bg-white/80 dark:bg-[#111824]/80 border border-slate-200/80 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-teal-400/60 hover:text-teal-700 dark:hover:text-teal-300 transition-all cursor-pointer min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-[38px] inline-flex items-center justify-center"
             >
               <Settings className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Mobile Compact Search Input inside Results Header (kept tight so total mobile sticky height stays well under 15%) */}
+        {/* Mobile Compact Search Input inside Results Header */}
         {hasSearched && (
           <div className="md:hidden px-4 pb-2.5">
             <SearchBar
               compact
               query={query}
               country={country}
+              uiLanguage={uiLanguage}
               onQueryChange={setQuery}
               onCountryChange={handleCountryChange}
               onSubmit={(q) => void runSearch({ queryText: q ?? query })}
@@ -468,28 +621,77 @@ export function App() {
         )}
       </header>
 
+      {/* Submitted Listing Confirmation Banner */}
+      {recentAddedListing && (
+        <div className="max-w-3xl w-full mx-auto px-4 mt-2">
+          <div
+            data-testid="listing-added-banner"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-50/95 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-4 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 shadow-xs"
+          >
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="myanmar-text">
+                <strong>{recentAddedListing.name}</strong> ({recentAddedListing.city},{' '}
+                {recentAddedListing.country}){' '}
+                {uiLanguage === 'mm'
+                  ? 'ကို HostHub လမ်းညွှန်သို့ ထည့်သွင်းပြီးပါပြီ။'
+                  : 'was added to your HostHub Directory.'}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = recentAddedListing;
+                  setQuery(target.name);
+                  setCountry(target.country);
+                  setActiveCategory(target.category);
+                  setRecentAddedListing(null);
+                  void runSearch({
+                    queryText: target.name,
+                    targetCountry: target.country,
+                    targetCategory: target.category,
+                  });
+                }}
+                className="font-semibold underline hover:text-emerald-700 dark:hover:text-white cursor-pointer"
+              >
+                {uiLanguage === 'mm' ? 'ရှာကြည့်ရန်' : 'Search now'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecentAddedListing(null)}
+                className="text-emerald-700/70 dark:text-emerald-300/70 hover:text-emerald-900 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       {!hasSearched ? (
-        <main className="flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-10 sm:py-16">
+        <main className="flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-8 sm:py-14">
           <div className="w-full max-w-3xl mx-auto text-center">
             {/* Full Stacked Symbol + Wordmark Logo & Bilingual Tagline */}
-            <h1 className="flex items-center justify-center mb-4">
+            <h1 className="flex items-center justify-center mb-3.5">
               <img
                 src={HOSTHUB_FULL_LOGO_SRC}
                 alt="HostHub"
-                className="h-36 sm:h-44 w-auto object-contain select-none"
+                className="h-36 sm:h-44 w-auto object-contain select-none drop-shadow-xs"
               />
             </h1>
 
-            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 mb-8 myanmar-text text-balance">
-              Myanmar-focused Search Engine — မြန်မာများအတွက် သီးသန့်ရှာဖွေရေး
+            <p className="text-sm sm:text-base font-medium text-slate-600 dark:text-slate-300 mb-7 myanmar-text text-balance">
+              {t.tagline}
             </p>
 
-            {/* Primary Search Bar with Integrated Country Selector */}
+            {/* Primary Search Bar with Animated Typewriter Description */}
             <div className="mb-5 text-left">
               <SearchBar
                 query={query}
                 country={country}
+                uiLanguage={uiLanguage}
                 onQueryChange={setQuery}
                 onCountryChange={handleCountryChange}
                 onSubmit={(q) => void runSearch({ queryText: q ?? query })}
@@ -498,28 +700,29 @@ export function App() {
               />
             </div>
 
-            {/* Quick Category Filter Chips */}
+            {/* Colorful Single-Language Category Buttons with Icons */}
             <div className="mb-8">
               <CategoryChips
                 variant="home"
                 activeCategory={activeCategory}
+                uiLanguage={uiLanguage}
                 onSelectCategory={handleCategorySelect}
               />
             </div>
 
-            {/* Recent Searches (up to 10 in localStorage) or Starter Examples */}
+            {/* Recent Searches or Starter Examples */}
             {history.length > 0 ? (
-              <section aria-label="Recent Searches" className="text-left max-w-2xl mx-auto pt-2">
+              <section aria-label={t.recentSearches} className="text-left max-w-2xl mx-auto pt-2">
                 <div className="flex items-center justify-between mb-2.5">
-                  <h2 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    Recent Searches
+                  <h2 className="text-xs font-semibold text-slate-500 dark:text-slate-400 myanmar-text">
+                    {t.recentSearches}
                   </h2>
                   <button
                     type="button"
                     onClick={() => persistHistory([])}
-                    className="text-xs text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                    className="text-xs text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer myanmar-text"
                   >
-                    Clear
+                    {t.clear}
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -538,7 +741,7 @@ export function App() {
                           targetCategory: item.category,
                         });
                       }}
-                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-teal-600/50 dark:hover:border-teal-500/50 transition-colors cursor-pointer myanmar-text"
+                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs bg-white/90 dark:bg-[#111824]/90 border border-slate-200/90 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-teal-500/50 hover:-translate-y-0.5 shadow-2xs transition-all cursor-pointer myanmar-text"
                     >
                       <span className="truncate max-w-[22ch]">{item.query}</span>
                       <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
@@ -552,14 +755,14 @@ export function App() {
                 </div>
               </section>
             ) : (
-              <section aria-label="Popular diaspora searches" className="max-w-2xl mx-auto pt-2">
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2.5">
-                  Try searching across regions
+              <section aria-label={t.trySearching} className="max-w-2xl mx-auto pt-2">
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2.5 myanmar-text">
+                  {t.trySearching}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   {STARTER_EXAMPLES.map((ex) => (
                     <button
-                      key={ex.label}
+                      key={ex.labelEn}
                       type="button"
                       onClick={() => {
                         setQuery(ex.query);
@@ -571,9 +774,9 @@ export function App() {
                           targetCategory: ex.category,
                         });
                       }}
-                      className="px-3 py-1.5 rounded-lg text-xs bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-teal-600/50 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer myanmar-text"
+                      className="px-3.5 py-1.5 rounded-xl text-xs font-medium bg-white/90 dark:bg-[#111824]/90 border border-slate-200/90 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-teal-500/50 hover:text-teal-700 dark:hover:text-teal-300 hover:-translate-y-0.5 shadow-2xs transition-all cursor-pointer myanmar-text"
                     >
-                      {ex.label}
+                      {uiLanguage === 'mm' ? ex.labelMm : ex.labelEn}
                     </button>
                   ))}
                 </div>
@@ -583,11 +786,12 @@ export function App() {
         </main>
       ) : (
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-5">
-          {/* Category Tabs Bar + Strict Myanmar Filter Controls */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+          {/* Category Tabs Bar + Strict Myanmar Filter Toggle */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-slate-800/80">
             <CategoryChips
               variant="bar"
               activeCategory={activeCategory}
+              uiLanguage={uiLanguage}
               onSelectCategory={handleCategorySelect}
             />
 
@@ -597,10 +801,10 @@ export function App() {
                 onClick={handleStrictToggle}
                 aria-pressed={strictFilter}
                 data-testid="strict-filter-toggle"
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-all cursor-pointer whitespace-nowrap shrink-0 myanmar-text ${
                   strictFilter
                     ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-300'
-                    : 'bg-white dark:bg-[#121820] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                    : 'bg-white dark:bg-[#111824] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
                 }`}
               >
                 {strictFilter ? (
@@ -608,35 +812,32 @@ export function App() {
                 ) : (
                   <ShieldOff className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
-                <span>Strict Myanmar Filter: {strictFilter ? 'ON' : 'OFF'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsSettingsOpen(true)}
-                className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Live</span>
+                <span>
+                  {t.strictFilter}: {strictFilter ? t.on : t.off}
+                </span>
               </button>
             </div>
           </div>
 
-          {/* Search Status / Enhanced Query Meta Line (Zero-pill clean inline typography) */}
+          {/* Search Status Meta Line */}
           {searchResponse && !isSearching && (
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                <span className="font-medium text-slate-700 dark:text-slate-200 tabular-nums">
-                  {searchResponse.results.length}{' '}
-                  {searchResponse.results.length === 1 ? 'result' : 'results'}
+                <span className="font-medium text-slate-700 dark:text-slate-200 tabular-nums myanmar-text">
+                  {searchResponse.verifiedResults.length + searchResponse.results.length}{' '}
+                  {uiLanguage === 'mm'
+                    ? t.resultsWord
+                    : searchResponse.verifiedResults.length + searchResponse.results.length === 1
+                      ? t.resultWord
+                      : t.resultsWord}
                 </span>
                 {strictFilter &&
                   searchResponse.totalUnfilteredCount > searchResponse.results.length && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">
+                      <span className="tabular-nums myanmar-text">
                         {searchResponse.totalUnfilteredCount - searchResponse.results.length}{' '}
-                        non-Myanmar links filtered out
+                        {t.filteredOutSuffix}
                       </span>
                     </>
                   )}
@@ -662,13 +863,23 @@ export function App() {
                   className="text-xs text-amber-700 dark:text-amber-300"
                 >
                   {searchResponse.engineWarning}{' '}
-                  <button
-                    type="button"
-                    onClick={() => setIsSettingsOpen(true)}
-                    className="underline font-medium cursor-pointer"
-                  >
-                    Manage key in Settings
-                  </button>
+                  {searchResponse.engineWarning.toLowerCase().includes('serper') ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsSettingsOpen(true)}
+                      className="underline font-medium cursor-pointer"
+                    >
+                      Manage key in Settings
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void runSearch({ queryText: query, saveHistory: false })}
+                      className="underline font-medium cursor-pointer"
+                    >
+                      Retry live web search
+                    </button>
+                  )}
                 </p>
               )}
             </div>
@@ -678,7 +889,7 @@ export function App() {
           {isSearching ? (
             <LoadingSkeleton />
           ) : searchError ? (
-            <div className="rounded-xl bg-white dark:bg-[#121820] border border-red-200 dark:border-red-900/60 p-6 max-w-2xl">
+            <div className="rounded-2xl bg-white dark:bg-[#111824] border border-red-200 dark:border-red-900/60 p-6 max-w-2xl">
               <h2 className="text-base font-semibold text-red-700 dark:text-red-400 mb-1.5">
                 Search request could not be completed
               </h2>
@@ -687,120 +898,128 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => void runSearch({ queryText: query, saveHistory: false })}
-                  className="px-4 py-2 rounded-lg text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 cursor-pointer"
+                  className="px-4 py-2 rounded-xl text-xs font-medium text-white bg-gradient-to-r from-teal-600 to-emerald-600 hover:brightness-110 cursor-pointer"
                 >
                   Retry Search
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsSettingsOpen(true)}
-                  className="px-4 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  className="px-4 py-2 rounded-xl text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Open Settings
                 </button>
               </div>
             </div>
-          ) : searchResponse && searchResponse.results.length === 0 ? (
+          ) : isCompletelyEmpty ? (
             <div
               data-testid="empty-results-state"
-              className="rounded-xl bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 p-8 max-w-2xl text-center mx-auto my-6"
+              className="rounded-2xl bg-white dark:bg-[#111824] border border-slate-200 dark:border-slate-800 p-8 max-w-2xl text-center mx-auto my-6"
             >
               <Sparkles
-                className="w-7 h-7 text-teal-700 dark:text-teal-400 mx-auto mb-3"
+                className="w-7 h-7 text-teal-600 dark:text-teal-400 mx-auto mb-3"
                 aria-hidden="true"
               />
-              <h2 className="text-lg font-display font-bold text-slate-900 dark:text-white mb-2">
-                No Myanmar-relevant results matched in {searchResponse.country}
+              <h2 className="text-lg font-display font-bold text-slate-900 dark:text-white mb-2 myanmar-text">
+                {t.emptyTitle} ({searchResponse?.country})
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-300 mb-5 myanmar-text">
-                {strictFilter && searchResponse.totalUnfilteredCount > 0
-                  ? `${searchResponse.totalUnfilteredCount} general web links were hidden by the Strict Myanmar Filter.`
-                  : 'Try broader English or Myanmar keywords, switch country to Global, or toggle off Strict Myanmar Filter.'}
+                {t.emptyFallbackHint}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2.5">
                 {strictFilter && (
                   <button
                     type="button"
                     onClick={handleStrictToggle}
-                    className="px-4 py-2 rounded-lg text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 cursor-pointer"
+                    className="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-teal-600 to-emerald-600 hover:brightness-110 cursor-pointer myanmar-text"
                   >
-                    Turn Off Strict Myanmar Filter
+                    {t.turnOffStrict}
                   </button>
                 )}
                 {country !== 'Global' && (
                   <button
                     type="button"
                     onClick={() => handleCountryChange('Global')}
-                    className="px-4 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    className="px-4 py-2 rounded-xl text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer myanmar-text"
                   >
-                    Search Global Instead
+                    {t.searchGlobalInstead}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={handleResetHome}
-                  className="px-4 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  className="px-4 py-2 rounded-xl text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer myanmar-text"
                 >
-                  Back to Home
+                  {t.backToHome}
                 </button>
               </div>
             </div>
           ) : searchResponse ? (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Right Sidebar on Desktop (Top card on Mobile) */}
-              <div className="lg:col-span-4 lg:order-2 lg:sticky lg:top-20">
-                <AISummaryPanel
-                  summaryData={summaryData}
-                  isLoading={isSummarizing}
-                  error={summaryError}
-                  language={summaryLanguage}
-                  results={searchResponse.results}
-                  onToggleLanguage={handleSummaryLangToggle}
-                  onRetry={() =>
-                    void runSummaryForResponse(
-                      searchResponse,
-                      summaryLanguage,
-                      activeRunIdRef.current,
-                    )
-                  }
-                  onCiteClick={handleCiteClick}
-                />
-              </div>
+            <div className="space-y-6">
+              {/* Pinned HostHub Verified Directory Section ABOVE regular web results */}
+              <VerifiedDirectorySection
+                listings={searchResponse.verifiedResults}
+                uiLanguage={uiLanguage}
+              />
 
-              {/* Left / Main Results Column */}
-              <section
-                aria-label="Search results"
-                className="lg:col-span-8 lg:order-1 space-y-4"
-              >
-                {searchResponse.results.map((result) => (
-                  <ResultCard
-                    key={result.id}
-                    result={result}
-                    highlightQuery={searchResponse.rawQuery}
-                    isHighlighted={highlightedPos === result.position}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Right Sidebar on Desktop */}
+                <div className="lg:col-span-4 lg:order-2 lg:sticky lg:top-20">
+                  <AISummaryPanel
+                    summaryData={summaryData}
+                    isLoading={isSummarizing}
+                    error={summaryError}
+                    language={summaryLanguage}
+                    results={searchResponse.results}
+                    onToggleLanguage={handleSummaryLangToggle}
+                    onRetry={() =>
+                      void runSummaryForResponse(
+                        searchResponse,
+                        summaryLanguage,
+                        activeRunIdRef.current,
+                      )
+                    }
+                    onCiteClick={handleCiteClick}
                   />
-                ))}
-              </section>
+                </div>
+
+                {/* Left / Main Live Web Results Column */}
+                <section
+                  aria-label={t.webResultsHeading}
+                  className="lg:col-span-8 lg:order-1 space-y-4"
+                >
+                  {searchResponse.verifiedResults.length > 0 && searchResponse.results.length > 0 && (
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 myanmar-text">
+                      {t.webResultsHeading}
+                    </h2>
+                  )}
+
+                  {searchResponse.results.map((result) => (
+                    <ResultCard
+                      key={result.id}
+                      result={result}
+                      highlightQuery={searchResponse.rawQuery}
+                      isHighlighted={highlightedPos === result.position}
+                    />
+                  ))}
+                </section>
+              </div>
             </div>
           ) : null}
         </main>
       )}
 
-      <footer className="border-t border-slate-200/80 dark:border-slate-800/80 mt-auto">
+      <footer className="border-t border-slate-200/70 dark:border-slate-800/70 mt-auto">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 myanmar-text">
             <HostHubSymbol size={16} />
             <HostHubWordmark height={12} />
             <span aria-hidden="true">·</span>
-            <span>Global Myanmar Diaspora Meta-Search</span>
+            <span>{t.footerNote}</span>
           </span>
-          <button
-            type="button"
-            onClick={() => setIsSettingsOpen(true)}
-            className="hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-          >
-            {providerLabel}
-          </button>
+          <span className="text-[11px] text-slate-400 dark:text-slate-500">
+            HostHub Verified + Live Web Hybrid Search
+          </span>
         </div>
       </footer>
 
@@ -811,6 +1030,13 @@ export function App() {
         onClose={() => setIsSettingsOpen(false)}
         onSave={handleSaveSettings}
         onClearHistory={() => persistHistory([])}
+      />
+
+      <SubmitListingModal
+        isOpen={isSubmitListingOpen}
+        uiLanguage={uiLanguage}
+        onClose={() => setIsSubmitListingOpen(false)}
+        onAddListing={handleAddUserListing}
       />
     </div>
   );

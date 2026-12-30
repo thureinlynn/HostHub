@@ -3,6 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
     <title>HostHub — Myanmar-focused Search Engine</title>
     <meta
       name="description"
@@ -32,6 +35,33 @@
           var saved = localStorage.getItem('hosthub_theme');
           if (saved === 'dark') {
             document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+        try {
+          var hadController = Boolean(
+            'serviceWorker' in navigator && navigator.serviceWorker.controller,
+          );
+          if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              if (!regs || regs.length === 0) return;
+              Promise.all(
+                regs.map(function (reg) {
+                  return reg.unregister();
+                }),
+              ).then(function () {
+                if (hadController && !sessionStorage.getItem('hosthub_sw_cleared')) {
+                  sessionStorage.setItem('hosthub_sw_cleared', '1');
+                  window.location.reload();
+                }
+              });
+            });
+          }
+          if ('caches' in window && window.caches.keys) {
+            window.caches.keys().then(function (keys) {
+              keys.forEach(function (k) {
+                window.caches.delete(k);
+              });
+            });
           }
         } catch (e) {}
       })();

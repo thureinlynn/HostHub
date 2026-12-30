@@ -206,6 +206,84 @@ export function buildNaturalMyanmarQuery(
   return parts.join(' ');
 }
 
+const BURMESE_TO_ENGLISH_TERMS: Array<[string, string]> = [
+  ['နယူးယောက်', 'New York'],
+  ['လော့စ်အိန်ဂျယ်လိစ်', 'Los Angeles'],
+  ['ဆန်ဖရန်စစ္စကို', 'San Francisco'],
+  ['ဘန်ကောက်', 'Bangkok'],
+  ['ချင်းမိုင်', 'Chiang Mai'],
+  ['မဲဆောက်', 'Mae Sot'],
+  ['တိုကျို', 'Tokyo'],
+  ['အိုဆာကာ', 'Osaka'],
+  ['စင်ကာပူ', 'Singapore'],
+  ['လန်ဒန်', 'London'],
+  ['ဆိုးလ်', 'Seoul'],
+  ['မဲလ်ဘုန်း', 'Melbourne'],
+  ['ဆစ်ဒနီ', 'Sydney'],
+  ['အမေရိကန်', 'United States'],
+  ['ထိုင်း', 'Thailand'],
+  ['ဂျပန်', 'Japan'],
+  ['ကိုရီးယား', 'South Korea'],
+  ['ရှေ့နေ', 'immigration lawyer legal aid'],
+  ['ဥပဒေ', 'legal aid law'],
+  ['ဗီဇာ', 'visa permit'],
+  ['ဆရာဝန်', 'doctor clinic'],
+  ['ဆေးခန်း', 'medical clinic doctor'],
+  ['ဆေးရုံ', 'hospital clinic'],
+  ['ကျန်းမာရေး', 'healthcare clinic'],
+  ['အိမ်ငှား', 'apartment room rental housing'],
+  ['အခန်းငှား', 'room condo rental'],
+  ['ကွန်ဒို', 'condo apartment rental'],
+  ['အလုပ်အကိုင်', 'jobs hiring'],
+  ['အလုပ်', 'jobs hiring'],
+  ['အစားအသောက်', 'Burmese restaurant food grocery'],
+  ['စားသောက်ဆိုင်', 'Burmese restaurant'],
+  ['မုန့်ဟင်းခါး', 'mohinga Burmese food'],
+  ['လက်ဖက်', 'tea leaf salad grocery'],
+  ['သတင်း', 'news updates'],
+  ['သံရုံး', 'embassy'],
+];
+
+export function expandBurmeseSearchFallback(query: string, country: CountryOption): string {
+  const trimmed = query.trim();
+  if (!trimmed) return '';
+  const mapped: string[] = [];
+  for (const [mm, en] of BURMESE_TO_ENGLISH_TERMS) {
+    if (trimmed.includes(mm)) {
+      mapped.push(en);
+    }
+  }
+  if (mapped.length === 0) {
+    return trimmed;
+  }
+  const tokens = Array.from(new Set(mapped.join(' ').split(/\s+/).filter(Boolean)));
+  if (country !== 'Global' && !tokens.join(' ').toLowerCase().includes(country.toLowerCase())) {
+    tokens.push(country);
+  }
+  return tokens.join(' ');
+}
+
+export function unwrapSearchResultUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.hostname.endsWith('bing.com') &&
+      parsed.pathname.includes('apiclick') &&
+      parsed.searchParams.get('url')
+    ) {
+      const target = parsed.searchParams.get('url')!.trim();
+      if (/^https?:\/\//i.test(target)) {
+        return target;
+      }
+    }
+  } catch {
+    // ignore malformed URL and return original
+  }
+  return trimmed;
+}
+
 export function evaluateMyanmarRelevance(item: RawSearchResult): {
   isRelevant: boolean;
   reason: MyanmarRelevanceReason;

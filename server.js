@@ -36,6 +36,76 @@ function buildNaturalMyanmarQuery(rawQuery, country, includeOrMyanmar = false) {
   }
   return parts.join(" ");
 }
+var BURMESE_TO_ENGLISH_TERMS = [
+  ["\u1014\u101A\u1030\u1038\u101A\u1031\u102C\u1000\u103A", "New York"],
+  ["\u101C\u1031\u102C\u1037\u1005\u103A\u1021\u102D\u1014\u103A\u1002\u103B\u101A\u103A\u101C\u102D\u1005\u103A", "Los Angeles"],
+  ["\u1006\u1014\u103A\u1016\u101B\u1014\u103A\u1005\u1005\u1039\u1005\u1000\u102D\u102F", "San Francisco"],
+  ["\u1018\u1014\u103A\u1000\u1031\u102C\u1000\u103A", "Bangkok"],
+  ["\u1001\u103B\u1004\u103A\u1038\u1019\u102D\u102F\u1004\u103A", "Chiang Mai"],
+  ["\u1019\u1032\u1006\u1031\u102C\u1000\u103A", "Mae Sot"],
+  ["\u1010\u102D\u102F\u1000\u103B\u102D\u102F", "Tokyo"],
+  ["\u1021\u102D\u102F\u1006\u102C\u1000\u102C", "Osaka"],
+  ["\u1005\u1004\u103A\u1000\u102C\u1015\u1030", "Singapore"],
+  ["\u101C\u1014\u103A\u1012\u1014\u103A", "London"],
+  ["\u1006\u102D\u102F\u1038\u101C\u103A", "Seoul"],
+  ["\u1019\u1032\u101C\u103A\u1018\u102F\u1014\u103A\u1038", "Melbourne"],
+  ["\u1006\u1005\u103A\u1012\u1014\u102E", "Sydney"],
+  ["\u1021\u1019\u1031\u101B\u102D\u1000\u1014\u103A", "United States"],
+  ["\u1011\u102D\u102F\u1004\u103A\u1038", "Thailand"],
+  ["\u1002\u103B\u1015\u1014\u103A", "Japan"],
+  ["\u1000\u102D\u102F\u101B\u102E\u1038\u101A\u102C\u1038", "South Korea"],
+  ["\u101B\u103E\u1031\u1037\u1014\u1031", "immigration lawyer legal aid"],
+  ["\u1025\u1015\u1012\u1031", "legal aid law"],
+  ["\u1017\u102E\u1007\u102C", "visa permit"],
+  ["\u1006\u101B\u102C\u101D\u1014\u103A", "doctor clinic"],
+  ["\u1006\u1031\u1038\u1001\u1014\u103A\u1038", "medical clinic doctor"],
+  ["\u1006\u1031\u1038\u101B\u102F\u1036", "hospital clinic"],
+  ["\u1000\u103B\u1014\u103A\u1038\u1019\u102C\u101B\u1031\u1038", "healthcare clinic"],
+  ["\u1021\u102D\u1019\u103A\u1004\u103E\u102C\u1038", "apartment room rental housing"],
+  ["\u1021\u1001\u1014\u103A\u1038\u1004\u103E\u102C\u1038", "room condo rental"],
+  ["\u1000\u103D\u1014\u103A\u1012\u102D\u102F", "condo apartment rental"],
+  ["\u1021\u101C\u102F\u1015\u103A\u1021\u1000\u102D\u102F\u1004\u103A", "jobs hiring"],
+  ["\u1021\u101C\u102F\u1015\u103A", "jobs hiring"],
+  ["\u1021\u1005\u102C\u1038\u1021\u101E\u1031\u102C\u1000\u103A", "Burmese restaurant food grocery"],
+  ["\u1005\u102C\u1038\u101E\u1031\u102C\u1000\u103A\u1006\u102D\u102F\u1004\u103A", "Burmese restaurant"],
+  ["\u1019\u102F\u1014\u1037\u103A\u101F\u1004\u103A\u1038\u1001\u102B\u1038", "mohinga Burmese food"],
+  ["\u101C\u1000\u103A\u1016\u1000\u103A", "tea leaf salad grocery"],
+  ["\u101E\u1010\u1004\u103A\u1038", "news updates"],
+  ["\u101E\u1036\u101B\u102F\u1036\u1038", "embassy"]
+];
+function expandBurmeseSearchFallback(query, country) {
+  const trimmed = query.trim();
+  if (!trimmed) return "";
+  const mapped = [];
+  for (const [mm, en] of BURMESE_TO_ENGLISH_TERMS) {
+    if (trimmed.includes(mm)) {
+      mapped.push(en);
+    }
+  }
+  if (mapped.length === 0) {
+    return trimmed;
+  }
+  const tokens = Array.from(new Set(mapped.join(" ").split(/\s+/).filter(Boolean)));
+  if (country !== "Global" && !tokens.join(" ").toLowerCase().includes(country.toLowerCase())) {
+    tokens.push(country);
+  }
+  return tokens.join(" ");
+}
+function unwrapSearchResultUrl(rawUrl) {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.hostname.endsWith("bing.com") && parsed.pathname.includes("apiclick") && parsed.searchParams.get("url")) {
+      const target = parsed.searchParams.get("url").trim();
+      if (/^https?:\/\//i.test(target)) {
+        return target;
+      }
+    }
+  } catch {
+  }
+  return trimmed;
+}
 function deduplicateRawResults(rawResults) {
   const seenUrls = /* @__PURE__ */ new Set();
   const seenTitles = /* @__PURE__ */ new Set();
@@ -66,7 +136,23 @@ function deduplicateRawResults(rawResults) {
 // src/server/searchHandlers.ts
 var BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 var BOT_UA = "HostHubSearchBot/1.0 (https://hosthub.app; contact@hosthub.app)";
-var geminiGroundingCooldownUntil = 0;
+var invalidEnvSerperUntil = 0;
+var heliumCooldownUntil = 0;
+function withTimeout(promise, ms, label) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 function getGeminiApiKey() {
   const apiKey = process.env.GEMINI_API_KEY?.trim() || "";
   if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
@@ -229,56 +315,56 @@ async function querySerperEngine(enhancedQuery, serperKey, gl) {
     return { results: [], status: "error" };
   }
 }
-async function queryGeminiGoogleGrounding(cleanQuery, country) {
-  const ai = getGeminiClient();
-  if (!ai || Date.now() < geminiGroundingCooldownUntil) {
-    return [];
-  }
+async function fetchBingRssFeed(url, sourceEngine, limit = 10) {
   try {
-    const prompt = [
-      `Find live, real web pages for the Myanmar diaspora matching: "${cleanQuery}"`,
-      country !== "Global" ? `Region focus: ${country}.` : "",
-      "List relevant verified websites, clinics, legal services, housing guides, jobs, restaurants, or news with clear descriptions."
-    ].filter(Boolean).join(" ");
-    const interaction = await Promise.race([
-      ai.interactions.create({
-        model: "gemini-helium",
-        store: false,
-        generation_config: { thinking_level: "minimal" },
-        tools: [{ type: "google_search" }],
-        input: prompt
-      }),
-      new Promise(
-        (_, reject) => setTimeout(() => reject(new Error("Gemini grounding timeout")), 5500)
-      )
-    ]);
-    const rawOutputs = interaction.outputs ?? [];
-    const results = [];
-    for (const out of rawOutputs) {
-      const annotations = Array.isArray(out.annotations) ? out.annotations : [];
-      const textBody = typeof out.text === "string" ? out.text : "";
-      for (const ann of annotations) {
-        if (ann.type === "url_citation" && ann.url && ann.title) {
-          const sliceStart = Math.max(0, (ann.start_index ?? 0) - 160);
-          const sliceEnd = Math.min(textBody.length, (ann.end_index ?? 0) + 180);
-          const contextSnippet = textBody.slice(sliceStart, sliceEnd).replace(/\s+/g, " ").trim() || `${ann.title} \u2014 grounded via Google Search.`;
-          results.push({
-            title: ann.title,
-            link: ann.url,
-            snippet: contextSnippet,
-            sourceEngine: "Google Search"
-          });
+    const res = await fetchWithTimeout(
+      url,
+      {
+        headers: {
+          "User-Agent": BROWSER_UA,
+          "Accept-Language": "en-US,en;q=0.9"
         }
-      }
+      },
+      5500
+    );
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const items = Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, limit);
+    const out = [];
+    for (const m of items) {
+      const block = m[1];
+      const title = stripTags(extractTagContent(block, "title"));
+      const rawLink = extractTagContent(block, "link");
+      const link = unwrapSearchResultUrl(rawLink);
+      const desc = stripTags(extractTagContent(block, "description"));
+      const pubDate = extractTagContent(block, "pubDate");
+      if (!title || !link || !/^https?:\/\//i.test(link)) continue;
+      out.push({
+        title,
+        link,
+        snippet: desc.slice(0, 260) || title,
+        date: formatRssDate(pubDate),
+        sourceEngine
+      });
     }
-    return results;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate")) {
-      geminiGroundingCooldownUntil = Date.now() + 5 * 60 * 1e3;
-    }
+    return out;
+  } catch {
     return [];
   }
+}
+async function queryBingEngine(baseQuery, country) {
+  const focused = extractSearchTerms(baseQuery).slice(0, 5).join(" ") || baseQuery;
+  const searchQuery = buildNaturalMyanmarQuery(focused, country, false);
+  const webUrl = `https://www.bing.com/search?q=${encodeURIComponent(searchQuery)}&format=rss`;
+  const newsUrl = `https://www.bing.com/news/search?q=${encodeURIComponent(searchQuery)}&format=rss`;
+  const [webRes, newsRes] = await Promise.allSettled([
+    fetchBingRssFeed(webUrl, "Bing", 10),
+    fetchBingRssFeed(newsUrl, "Bing News", 8)
+  ]);
+  return [
+    ...webRes.status === "fulfilled" ? webRes.value : [],
+    ...newsRes.status === "fulfilled" ? newsRes.value : []
+  ];
 }
 async function fetchGoogleNewsFeed(q, edition, sourceEngine, limit = 12) {
   const url = `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=${edition.hl}&gl=${edition.gl}&ceid=${edition.ceid}`;
@@ -554,8 +640,9 @@ async function queryMyanmarBurmeseFeeds(rawQuery, baseQuery) {
 function rankResults(items, queryTerms, country) {
   const engineWeight = {
     Google: 40,
-    "Google Search": 36,
-    "Google News": 24,
+    Bing: 32,
+    "Google News": 26,
+    "Bing News": 24,
     "Google News MM": 22,
     OpenStreetMap: 20,
     Wikipedia: 16,
@@ -605,14 +692,21 @@ async function handleLiveSearch(req, res) {
       res.status(400).json({ error: "Search query cannot be empty." });
       return;
     }
-    const baseQuery = (rewrittenQuery || rawQuery).trim();
+    const expandedLocal = !rewrittenQuery && hasMyanmarUnicode(rawQuery) ? expandBurmeseSearchFallback(rawQuery, country) : "";
+    const baseQuery = (rewrittenQuery || expandedLocal || rawQuery).trim();
     const queryTerms = Array.from(
       /* @__PURE__ */ new Set([...extractSearchTerms(rawQuery), ...extractSearchTerms(baseQuery)])
     );
-    const serperPromise = serperKey ? querySerperEngine(enhancedQuery || baseQuery, serperKey, gl) : Promise.resolve({ results: [], status: "not_configured" });
+    const shouldSkipEnvSerper = !clientKeyProvided && Date.now() < invalidEnvSerperUntil;
+    const serperPromise = serperKey && !shouldSkipEnvSerper ? querySerperEngine(enhancedQuery || baseQuery, serperKey, gl).then((r) => {
+      if (!clientKeyProvided && r.status === "invalid_key") {
+        invalidEnvSerperUntil = Date.now() + 10 * 60 * 1e3;
+      }
+      return r;
+    }) : Promise.resolve({ results: [], status: "not_configured" });
     const [
       serperRes,
-      groundingRes,
+      bingRes,
       googleNewsRes,
       wikiRes,
       ddgRes,
@@ -620,7 +714,7 @@ async function handleLiveSearch(req, res) {
       mmFeedsRes
     ] = await Promise.all([
       serperPromise,
-      queryGeminiGoogleGrounding(baseQuery, country),
+      queryBingEngine(baseQuery, country),
       queryGoogleNewsEngine(baseQuery, rawQuery, country),
       queryWikipediaEngine(baseQuery, rawQuery, country),
       queryDuckDuckGoEngine(baseQuery, country),
@@ -629,7 +723,7 @@ async function handleLiveSearch(req, res) {
     ]);
     const combined = [
       ...serperRes.results,
-      ...groundingRes,
+      ...bingRes,
       ...googleNewsRes,
       ...osmRes,
       ...wikiRes,
@@ -644,9 +738,9 @@ async function handleLiveSearch(req, res) {
       )
     );
     let engineWarning;
-    if (serperRes.status === "invalid_key") {
-      engineWarning = clientKeyProvided ? "Your Serper.dev API key was rejected (Invalid Key). Showing live results from other search engines instead." : "Server Serper.dev API key was rejected. Showing live results from other search engines instead.";
-    } else if (serperRes.status === "error") {
+    if (serperRes.status === "invalid_key" && clientKeyProvided) {
+      engineWarning = "Your Serper.dev API key was rejected (Invalid Key). Showing live results from other search engines instead.";
+    } else if (serperRes.status === "error" && clientKeyProvided) {
       engineWarning = "Google (Serper.dev) was temporarily unreachable. Showing live results from other search engines instead.";
     }
     res.json({
@@ -665,53 +759,67 @@ async function handleRewriteQuery(req, res) {
   try {
     const body = readJsonBody(req.body);
     const query = typeof body.query === "string" ? body.query.trim() : "";
-    const country = typeof body.country === "string" ? body.country.trim() : "Global";
+    const country = typeof body.country === "string" && body.country.trim() ? body.country.trim() : "Global";
     const category = typeof body.category === "string" ? body.category.trim() : "all";
     if (!query) {
       res.status(400).json({ error: "Query is required." });
       return;
     }
+    const localFallback = {
+      rewrittenQuery: hasMyanmarUnicode(query) ? expandBurmeseSearchFallback(query, country) : query,
+      detectedLanguage: hasMyanmarUnicode(query) ? "mm" : "en"
+    };
     const ai = getGeminiClient();
     if (!ai) {
-      res.status(503).json({
-        error: "GEMINI_API_KEY is not configured in Secrets yet."
-      });
+      res.json(localFallback);
       return;
     }
-    const interaction = await ai.interactions.create({
-      model: "gemini-helium",
-      store: false,
-      generation_config: { thinking_level: "minimal" },
-      system_instruction: [
-        "You optimize search queries for HostHub, a Myanmar-focused meta-search engine for the global Myanmar diaspora.",
-        "Given a user query (in English, Burmese Unicode, or mixed), rewrite it into concise, high-signal Google search keywords without adding boolean operators (HostHub appends Myanmar/country clauses separately).",
-        'Translate Burmese-only concepts into clean bilingual English + key Burmese terms when helpful (e.g., "\u1014\u101A\u1030\u1038\u101A\u1031\u102C\u1000\u103A \u101B\u103E\u1031\u1037\u1014\u1031" -> "immigration lawyer New York", "\u1010\u102D\u102F\u1000\u103B\u102D\u102F \u1006\u1031\u1038\u1001\u1014\u103A\u1038" -> "medical clinic doctor Tokyo").',
-        "Keep proper nouns, cities, and visa types intact."
-      ].join(" "),
-      input: JSON.stringify({ query, country, category }),
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: {
-          type: "object",
-          properties: {
-            rewrittenQuery: { type: "string" },
-            detectedLanguage: { type: "string", enum: ["en", "mm", "mixed"] },
-            intentNote: { type: "string" }
-          },
-          required: ["rewrittenQuery", "detectedLanguage"]
+    const candidates = Date.now() < heliumCooldownUntil ? ["gemini-3.5-flash-lite"] : ["gemini-3.5-flash-lite", "gemini-helium"];
+    for (const model of candidates) {
+      try {
+        const interaction = await withTimeout(
+          ai.interactions.create({
+            model,
+            store: false,
+            ...model === "gemini-helium" ? { generation_config: { thinking_level: "minimal" } } : {},
+            system_instruction: [
+              "You optimize search queries for HostHub, a Myanmar-focused meta-search engine for the global Myanmar diaspora.",
+              "Given a user query (in English, Burmese Unicode, or mixed), rewrite it into concise, high-signal Google search keywords without adding boolean operators (HostHub appends Myanmar/country clauses separately).",
+              'Translate Burmese-only concepts into clean bilingual English + key Burmese terms when helpful (e.g., "\u1014\u101A\u1030\u1038\u101A\u1031\u102C\u1000\u103A \u101B\u103E\u1031\u1037\u1014\u1031" -> "immigration lawyer New York", "\u1010\u102D\u102F\u1000\u103B\u102D\u102F \u1006\u1031\u1038\u1001\u1014\u103A\u1038" -> "medical clinic doctor Tokyo").',
+              "Keep proper nouns, cities, and visa types intact."
+            ].join(" "),
+            input: JSON.stringify({ query, country, category }),
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: {
+                type: "object",
+                properties: {
+                  rewrittenQuery: { type: "string" },
+                  detectedLanguage: { type: "string", enum: ["en", "mm", "mixed"] },
+                  intentNote: { type: "string" }
+                },
+                required: ["rewrittenQuery", "detectedLanguage"]
+              }
+            }
+          }),
+          3e3,
+          model
+        );
+        const raw = interaction.output_text?.trim();
+        if (raw) {
+          res.json(JSON.parse(raw));
+          return;
+        }
+      } catch {
+        if (model === "gemini-helium") {
+          heliumCooldownUntil = Date.now() + 10 * 60 * 1e3;
         }
       }
-    });
-    const raw = interaction.output_text?.trim();
-    if (!raw) {
-      res.status(502).json({ error: "Gemini returned an empty query rewrite." });
-      return;
     }
-    res.json(JSON.parse(raw));
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Query rewrite failed.";
-    res.status(502).json({ error: message });
+    res.json(localFallback);
+  } catch {
+    res.status(200).json({ rewrittenQuery: "", detectedLanguage: "en" });
   }
 }
 async function handleSummarizeResults(req, res) {
@@ -755,23 +863,11 @@ ${item.snippet ?? ""}`;
       "Filtered search results:",
       sourcesText
     ].join("\n");
-    const withTimeout = (promise, ms, label) => new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
-      promise.then(
-        (val) => {
-          clearTimeout(timer);
-          resolve(val);
-        },
-        (err) => {
-          clearTimeout(timer);
-          reject(err);
-        }
-      );
-    });
     let summary = "";
     let usedModel = "Gemini";
     let lastError = null;
-    for (const candidate of ["gemini-helium", "gemini-3.5-flash-lite"]) {
+    const candidates = Date.now() < heliumCooldownUntil ? ["gemini-3.5-flash-lite"] : ["gemini-3.5-flash-lite", "gemini-helium"];
+    for (const candidate of candidates) {
       try {
         const interaction = await withTimeout(
           ai.interactions.create({
@@ -781,7 +877,7 @@ ${item.snippet ?? ""}`;
             system_instruction: systemInstruction,
             input: prompt
           }),
-          16e3,
+          9e3,
           candidate
         );
         const text = interaction.output_text?.trim() || "";
@@ -792,6 +888,9 @@ ${item.snippet ?? ""}`;
         }
       } catch (err) {
         lastError = err;
+        if (candidate === "gemini-helium") {
+          heliumCooldownUntil = Date.now() + 10 * 60 * 1e3;
+        }
       }
     }
     if (!summary) {
@@ -819,9 +918,87 @@ ${item.snippet ?? ""}`;
 // server.ts
 var PORT = Number(process.env.PORT || 3e3);
 var isProd = process.env.NODE_ENV === "production";
+function setNoStoreHeaders(res) {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+  res.setHeader("Surrogate-Control", "no-store");
+}
+var KILL_SWITCH_SW = `/* HostHub Service Worker Reset */
+self.addEventListener('install', function () {
+  self.skipWaiting();
+});
+self.addEventListener('activate', function (event) {
+  event.waitUntil(
+    (async function () {
+      try {
+        var keys = await caches.keys();
+        await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+      } catch (e) {}
+      try {
+        await self.registration.unregister();
+      } catch (e) {}
+      try {
+        var clientList = await self.clients.matchAll({ type: 'window' });
+        clientList.forEach(function (client) {
+          if (client.navigate) {
+            client.navigate(client.url);
+          }
+        });
+      } catch (e) {}
+    })()
+  );
+});
+`;
+var REGISTER_SW_RESET = `/* HostHub legacy SW unregister helper */
+try {
+  if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+    navigator.serviceWorker.getRegistrations().then(function (regs) {
+      regs.forEach(function (r) { r.unregister(); });
+    });
+  }
+  if ('caches' in window && window.caches.keys) {
+    window.caches.keys().then(function (keys) {
+      keys.forEach(function (k) { window.caches.delete(k); });
+    });
+  }
+} catch (e) {}
+`;
 async function startServer() {
   const app = express();
+  app.set("trust proxy", 1);
+  app.set("etag", false);
   app.use(express.json({ limit: "2mb" }));
+  app.get(["/sw.js", "/dev-sw.js", "/service-worker.js"], (_req, res) => {
+    res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+    setNoStoreHeaders(res);
+    res.send(KILL_SWITCH_SW);
+  });
+  app.get("/registerSW.js", (_req, res) => {
+    res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+    setNoStoreHeaders(res);
+    res.send(REGISTER_SW_RESET);
+  });
+  app.get(/^\/workbox-[^/]+\.js$/, (_req, res) => {
+    res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+    setNoStoreHeaders(res);
+    res.send("/* Legacy Workbox script retired */");
+  });
+  app.use("/api", (req, res, next) => {
+    setNoStoreHeaders(res);
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept");
+    }
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
   app.get("/api/health", (req, res) => {
     handleHealth(req, res);
   });
@@ -869,11 +1046,29 @@ async function startServer() {
           "else return;"
         );
         res.setHeader("Content-Type", "application/javascript; charset=utf-8");
-        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+        setNoStoreHeaders(res);
         res.send(patched);
       } catch (err) {
         next(err);
       }
+    });
+    app.use((req, res, next) => {
+      if (!req.path.startsWith("/api/") && !req.path.includes("/.vite/")) {
+        const origSetHeader = res.setHeader.bind(res);
+        res.setHeader = ((name, value) => {
+          const lower = name.toLowerCase();
+          if (lower === "etag") return res;
+          if (lower === "cache-control") {
+            return origSetHeader(
+              "Cache-Control",
+              "no-store, no-cache, must-revalidate, proxy-revalidate"
+            );
+          }
+          return origSetHeader(name, value);
+        });
+        setNoStoreHeaders(res);
+      }
+      next();
     });
     app.use(vite.middlewares);
   } else {
@@ -881,9 +1076,14 @@ async function startServer() {
     if (fs.existsSync(distDir)) {
       app.use(
         express.static(distDir, {
+          etag: false,
+          lastModified: false,
           setHeaders(res, filePath) {
-            if (filePath.endsWith("index.html")) {
-              res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+            const normalized = filePath.replace(/\\/g, "/");
+            if (normalized.includes("/assets/") && /\.[a-zA-Z0-9_-]{8,}\.(js|css|png|svg|woff2?)$/i.test(normalized)) {
+              res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+            } else {
+              setNoStoreHeaders(res);
             }
           }
         })
@@ -893,7 +1093,7 @@ async function startServer() {
           res.status(404).json({ error: "API route not found" });
           return;
         }
-        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+        setNoStoreHeaders(res);
         res.sendFile(path.join(distDir, "index.html"));
       });
     }

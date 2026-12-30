@@ -47,6 +47,7 @@ export function SettingsModal({
     onSave({
       serperApiKey: serperApiKey.trim(),
       summaryLanguage,
+      uiLanguage: settings.uiLanguage,
     });
     onClose();
   };
