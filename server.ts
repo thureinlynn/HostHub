@@ -515,12 +515,12 @@ async function startServer() {
 
       if (ai) {
         const now = Date.now();
-        for (const candidateModel of ['gemini-helium', 'gemini-3.5-flash-lite'] as const) {
+        for (const candidateModel of ['gemini-3.5-flash-lite', 'gemini-helium'] as const) {
           const coolUntil = modelCooldownUntil.get(candidateModel) ?? 0;
           if (now < coolUntil) {
             continue;
           }
-          const timeoutMs = candidateModel === 'gemini-helium' ? 8000 : 20000;
+          const timeoutMs = candidateModel === 'gemini-3.5-flash-lite' ? 18000 : 10000;
           try {
             const result = await withTimeout(
               runGenerativeAgent(candidateModel),
@@ -534,12 +534,10 @@ async function startServer() {
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             console.warn(`[HostHub AI] ${candidateModel} unavailable:`, msg);
-            if (candidateModel === 'gemini-helium') {
-              if (/429|rate limit|quota/i.test(msg)) {
-                modelCooldownUntil.set(candidateModel, Date.now() + 15 * 60_000);
-              } else if (/timed out/i.test(msg)) {
-                modelCooldownUntil.set(candidateModel, Date.now() + 5 * 60_000);
-              }
+            if (/429|rate limit|quota/i.test(msg)) {
+              modelCooldownUntil.set(candidateModel, Date.now() + 15 * 60_000);
+            } else if (/timed out/i.test(msg) && candidateModel === 'gemini-helium') {
+              modelCooldownUntil.set(candidateModel, Date.now() + 5 * 60_000);
             }
           }
         }

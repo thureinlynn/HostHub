@@ -44,7 +44,7 @@ export function classifyChatIntent(
   if (!q) return 'greeting';
 
   if (
-    /^(hi|hii|hiii|hey|heyy|hello|yo|sup|hiya|good morning|good afternoon|good evening|morning|evening|mingalabar|min ga la bar|မင်္ဂလာပါ|နေကောင်းလား|ဟယ်လို)(\s+(there|bot|ai|hosthub|friend|my friend|buddy|bro|sis|everyone|guys|all))?$/.test(
+    /^(hi|hii|hiii|hey|heyy|hello|yo|sup|hiya|good morning|good afternoon|good evening|morning|evening|mingalabar|min ga la bar|မင်္ဂလာပါ|နေကောင်းလား|ဟယ်လို|ဟဲလို|ဘာလုပ်နေလဲ|ဘာလုပ်နေတာလဲ|ဘာလုပ်နေ|ဘာသတင်းလဲ|အဆင်ပြေလား)(\s+(there|bot|ai|hosthub|friend|my friend|buddy|bro|sis|everyone|guys|all))?$/.test(
       q,
     ) ||
     /^how are you( doing| today)?(\s+(bro|buddy|friend|my friend|bot|ai))?$/.test(q) ||
@@ -702,7 +702,7 @@ export function buildGroundedRagFallback(params: {
     matchedJsonChunks = [],
   } = params;
   const qLower = normalizeText(query);
-  const isMm = language === 'mm';
+  const isMm = language === 'mm' || /[\u1000-\u109F]/.test(query);
   const sources: string[] = [];
   const intent = classifyChatIntent(query, matchedJsonChunks.length > 0);
 

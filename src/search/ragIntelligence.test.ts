@@ -252,3 +252,17 @@ test('everyday chat queries never trigger directory listings or how-to spam', ()
   }
 });
 
+test('Burmese chat messages always reply in Burmese even when UI language is English', () => {
+  assert.equal(classifyChatIntent('ဘာလုပ်နေလဲ', false), 'greeting');
+  const reply = buildGroundedRagFallback({
+    query: 'ဘာလုပ်နေလဲ',
+    language: 'en',
+    selectedState: 'ALL',
+    contextListings: [],
+    matchedGroups: [],
+  });
+  assert.match(reply.answer, /[\u1000-\u109F]/);
+  assert.deepEqual(reply.recommendedSlugs, []);
+  assert.deepEqual(reply.sources, []);
+});
+

@@ -1316,41 +1316,91 @@ export default function App() {
         setAiTurns((prev) => [...prev, assistantTurn]);
       };
 
-      try {
-        const result = await safeFetchJson<Partial<RagSearchResponse>>('/api/ai/rag-search', {
+      const requestBody = JSON.stringify({
+        query: question,
+        intent,
+        selectedState,
+        language,
+        catalogListings,
+        catalogGroups,
+        catalogPosts,
+        contextListings: matchedListings,
+        matchedGroups,
+        matchedPosts,
+        jsonKnowledge: allJsonChunks,
+        behaviorProfile: behaviorSummary,
+        websiteKnowledge,
+        conversationHistory: priorTurns.slice(-12).map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+      });
+
+      const isQuestionBurmese = language === 'mm' || /[\u1000-\u109F]/.test(question);
+
+      const pushDiagnosticOrFallback = (status?: number, isNonJson?: boolean) => {
+        if (intent === 'greeting' || intent === 'gratitude' || intent === 'identity' || intent === 'howto' || intent === 'directory_search' || intent === 'json_query') {
+          pushLocalFallbackTurn();
+          return;
+        }
+        let content: string;
+        if (status === 401 || status === 403 || status === 302) {
+          content = isQuestionBurmese
+            ? 'ဒီစက်ပေါ်မှာ အကောင့်သက်တမ်းကုန်နေနိုင်ပါတယ်။ စာမျက်နှာကို တစ်ချက် Refresh လုပ်ပြီး ပြန်ကြိုးစားကြည့်ပါ။'
+            : 'Your session may have expired on this device. Please refresh the page and try again.';
+        } else if (status === 404 || (isNonJson && status === 200)) {
+          content = isQuestionBurmese
+            ? 'ဒီလင့်ခ်ပေါ်မှာ AI ဆာဗာ ချိတ်ဆက်မရသေးပါ။ နောက်ဆုံးဗားရှင်းကို Publish/Share ပြန်လုပ်ပြီး စာမျက်နှာကို Refresh လုပ်ကြည့်ပါ။'
+            : 'The AI server route is unavailable on this link. Please refresh or reopen the latest published version of HostHub.';
+        } else {
+          content = isQuestionBurmese
+            ? 'AI ကို ချိတ်ဆက်ရာမှာ ခဏနှောင့်နှေးနေပါတယ်။ ကျေးဇူးပြု၍ ခဏနေမှ ထပ်ပို့ကြည့်ပေးပါ။'
+            : 'I ran into a brief hiccup reaching the AI right now. Please try sending that again in a moment.';
+        }
+        setAiRetrievedCount(0);
+        setAiTurns((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content,
+            recommendedSlugs: [],
+            followUpQuestions: [],
+            suggestedRoute: null,
+            sources: [],
+            model: 'HostHub Assistant',
+            queryText: question,
+            feedback: null,
+          },
+        ]);
+      };
+
+      const doAiFetch = () =>
+        safeFetchJson<Partial<RagSearchResponse>>('/api/ai/rag-search', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
-          body: JSON.stringify({
-            query: question,
-            intent,
-            selectedState,
-            language,
-            catalogListings,
-            catalogGroups,
-            catalogPosts,
-            contextListings: matchedListings,
-            matchedGroups,
-            matchedPosts,
-            jsonKnowledge: allJsonChunks,
-            behaviorProfile: behaviorSummary,
-            websiteKnowledge,
-            conversationHistory: priorTurns.slice(-12).map((m) => ({
-              role: m.role,
-              content: m.content,
-            })),
-          }),
+          body: requestBody,
         });
+
+      try {
+        let result = await doAiFetch();
+        // Auto-retry once on transient proxy/cold-start errors (502, 503, 504, or non-JSON 5xx)
+        if (!result.ok && (result.status >= 502 || result.status === 0)) {
+          await new Promise((resolve) => window.setTimeout(resolve, 600));
+          if (controller.signal.aborted) return;
+          result = await doAiFetch();
+        }
 
         // Never crash with "Unexpected token 'T'..." if a proxy/CDN returns HTML or plain text
         if (!result.ok) {
-          pushLocalFallbackTurn();
+          pushDiagnosticOrFallback(result.status, result.isNonJson);
           return;
         }
 
         const payload = result.data;
         if (!payload?.answer) {
-          pushLocalFallbackTurn();
+          pushDiagnosticOrFallback(result.status, false);
           return;
         }
 
@@ -1371,8 +1421,37 @@ export default function App() {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
         }
-        // Gracefully answer with conservative local fallback on network drop
-        pushLocalFallbackTurn();
+        // Retry once on transient mobile network drop
+        try {
+          await new Promise((resolve) => window.setTimeout(resolve, 600));
+          if (controller.signal.aborted) return;
+          const retryResult = await doAiFetch();
+          if (retryResult.ok && retryResult.data?.answer) {
+            const payload = retryResult.data;
+            setAiRetrievedCount(payload.retrievedCount ?? 0);
+            setAiTurns((prev) => [
+              ...prev,
+              {
+                role: 'assistant',
+                content: payload.answer!,
+                recommendedSlugs: payload.recommendedSlugs ?? [],
+                followUpQuestions: payload.followUpQuestions ?? [],
+                suggestedRoute: payload.suggestedRoute ?? null,
+                sources: payload.sources ?? [],
+                model: payload.model || 'Gemini Lite',
+                queryText: question,
+                feedback: null,
+              },
+            ]);
+            return;
+          }
+          pushDiagnosticOrFallback(retryResult.ok ? 200 : retryResult.status, !retryResult.ok && retryResult.isNonJson);
+        } catch (retryErr) {
+          if (retryErr instanceof DOMException && retryErr.name === 'AbortError') {
+            return;
+          }
+          pushDiagnosticOrFallback(0, false);
+        }
       } finally {
         if (aiAbortRef.current === controller) {
           aiAbortRef.current = null;
