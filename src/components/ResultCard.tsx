@@ -66,6 +66,16 @@ export function ResultCard({ result, highlightQuery, isHighlighted = false }: Re
         {/* Zero-pill inline metadata with subtle dot separators */}
         <div className="flex items-center gap-1.5 text-xs text-teal-700 dark:text-teal-400 font-medium shrink-0">
           <span>{result.myanmarRelevance}</span>
+          {result.sourceEngine && (
+            <>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                ·
+              </span>
+              <span className="text-slate-500 dark:text-slate-400 font-normal">
+                {result.sourceEngine}
+              </span>
+            </>
+          )}
           {result.date && (
             <>
               <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">

@@ -17,7 +17,6 @@ export type CategoryId =
   | 'food'
   | 'news';
 
-export type SearchProviderMode = 'live' | 'demo';
 export type SummaryLanguage = 'en' | 'mm';
 
 export type MyanmarRelevanceReason =
@@ -31,6 +30,8 @@ export interface RawSearchResult {
   snippet: string;
   position?: number;
   date?: string;
+  sourceEngine?: string;
+  sourceDomain?: string;
 }
 
 export interface SearchResult {
@@ -42,6 +43,7 @@ export interface SearchResult {
   breadcrumbUrl: string;
   snippet: string;
   date?: string;
+  sourceEngine?: string;
   myanmarRelevance: MyanmarRelevanceReason;
   matchedTerms: string[];
   countryTag?: CountryOption;
@@ -55,8 +57,8 @@ export interface SearchResponse {
   rewrittenQuery?: string;
   enhancedQuery: string;
   country: CountryOption;
-  provider: SearchProviderMode;
-  fallbackNotice?: string;
+  enginesUsed: string[];
+  engineWarning?: string;
   latencyMs: number;
 }
 
@@ -69,7 +71,6 @@ export interface AISummaryResponse {
 
 export interface AppSettings {
   serperApiKey: string;
-  providerMode: SearchProviderMode;
   summaryLanguage: SummaryLanguage;
 }
 

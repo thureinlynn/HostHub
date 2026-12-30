@@ -1,9 +1,7 @@
-import { queryDemoSearchRecords } from '../data/demoResults';
 import type {
   CategoryId,
   CountryOption,
   RawSearchResult,
-  SearchProviderMode,
   SearchResponse,
 } from '../types/search';
 import {
@@ -17,7 +15,6 @@ export interface ExecuteSearchParams {
   rewrittenQuery?: string;
   country: CountryOption;
   category: CategoryId;
-  providerMode: SearchProviderMode;
   serperApiKey: string;
   strictMyanmarFilter: boolean;
 }
@@ -29,57 +26,32 @@ export async function executeMetaSearch(
   const baseQuery = (params.rewrittenQuery || params.rawQuery).trim();
   const enhancedQuery = buildEnhancedQuery(baseQuery, params.country);
 
-  let rawResults: RawSearchResult[] = [];
-  let actualProvider: SearchProviderMode = params.providerMode;
-  let fallbackNotice: string | undefined;
+  const response = await fetch('/api/search', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      query: enhancedQuery,
+      rawQuery: params.rawQuery,
+      rewrittenQuery: params.rewrittenQuery,
+      country: params.country,
+      category: params.category,
+      gl: getCountryGlCode(params.country),
+      clientSerperKey: params.serperApiKey.trim() || undefined,
+    }),
+  });
 
-  if (params.providerMode === 'live') {
-    const response = await fetch('/api/search', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        query: enhancedQuery,
-        rawQuery: params.rawQuery,
-        country: params.country,
-        gl: getCountryGlCode(params.country),
-        clientSerperKey: params.serperApiKey.trim() || undefined,
-      }),
-    });
+  const data = (await response.json().catch(() => ({}))) as {
+    results?: RawSearchResult[];
+    enginesUsed?: string[];
+    engineWarning?: string;
+    error?: string;
+  };
 
-    const data = (await response.json().catch(() => ({}))) as {
-      results?: RawSearchResult[];
-      error?: string;
-      code?: string;
-    };
-
-    if (!response.ok) {
-      if (response.status === 400 || response.status === 503 || data.code === 'MISSING_SERPER_KEY') {
-        // Gracefully surface clear feedback while offering realistic demo results
-        rawResults = queryDemoSearchRecords(
-          `${params.rawQuery} ${params.rewrittenQuery ?? ''}`,
-          params.country,
-          params.category,
-        );
-        actualProvider = 'demo';
-        fallbackNotice =
-          data.error ||
-          'Serper.dev API key is not configured yet. Showing Demo Mode results instead.';
-      } else {
-        throw new Error(data.error || `Live search failed (${response.status}).`);
-      }
-    } else {
-      rawResults = Array.isArray(data.results) ? data.results : [];
-    }
-  } else {
-    // Brief natural feel in demo mode
-    await new Promise((resolve) => setTimeout(resolve, 260));
-    rawResults = queryDemoSearchRecords(
-      `${params.rawQuery} ${params.rewrittenQuery ?? ''}`,
-      params.country,
-      params.category,
-    );
+  if (!response.ok) {
+    throw new Error(data.error || `Live search failed (${response.status}).`);
   }
 
+  const rawResults = Array.isArray(data.results) ? data.results : [];
   const { results, totalUnfilteredCount } = filterAndNormalizeResults(
     rawResults,
     params.strictMyanmarFilter,
@@ -92,8 +64,8 @@ export async function executeMetaSearch(
     rewrittenQuery: params.rewrittenQuery,
     enhancedQuery,
     country: params.country,
-    provider: actualProvider,
-    fallbackNotice,
+    enginesUsed: Array.isArray(data.enginesUsed) ? data.enginesUsed : [],
+    engineWarning: typeof data.engineWarning === 'string' ? data.engineWarning : undefined,
     latencyMs: Math.round(performance.now() - startedAt),
   };
 }

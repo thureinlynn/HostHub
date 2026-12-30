@@ -139,6 +139,26 @@ export function getCountryGlCode(country: CountryOption): string | undefined {
   return COUNTRY_OPTIONS.find((c) => c.value === country)?.gl;
 }
 
+export function decodeHtmlEntities(input: string): string {
+  if (!input) return '';
+  return input
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'");
+}
+
 export function buildEnhancedQuery(rawQuery: string, country: CountryOption): string {
   const trimmed = rawQuery.trim();
   if (!trimmed) return '';
@@ -149,9 +169,7 @@ export function buildEnhancedQuery(rawQuery: string, country: CountryOption): st
     /\b(myanmar|burmese|burma)\b/i.test(lower);
 
   const parts: string[] = [trimmed];
-  if (!hasMyanmarContext) {
-    parts.push('(Myanmar OR Burmese OR မြန်မာ)');
-  } else if (!trimmed.includes('မြန်မာ')) {
+  if (!hasMyanmarContext || !trimmed.includes('မြန်မာ')) {
     parts.push('(Myanmar OR Burmese OR မြန်မာ)');
   }
 
@@ -165,12 +183,35 @@ export function buildEnhancedQuery(rawQuery: string, country: CountryOption): st
   return parts.join(' ');
 }
 
+export function buildNaturalMyanmarQuery(
+  rawQuery: string,
+  country: CountryOption,
+  includeOrMyanmar = false,
+): string {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  const hasMyanmarContext =
+    hasMyanmarUnicode(trimmed) ||
+    /\b(myanmar|burmese|burma|yangon|mandalay)\b/i.test(lower);
+
+  const parts: string[] = [trimmed];
+  if (!hasMyanmarContext) {
+    parts.push(includeOrMyanmar ? '(Myanmar OR Burmese)' : 'Myanmar');
+  }
+
+  if (country !== 'Global' && !lower.includes(country.toLowerCase())) {
+    parts.push(country);
+  }
+  return parts.join(' ');
+}
+
 export function evaluateMyanmarRelevance(item: RawSearchResult): {
   isRelevant: boolean;
   reason: MyanmarRelevanceReason;
   matchedTerms: string[];
 } {
-  const combined = `${item.title} ${item.snippet} ${item.link}`;
+  const combined = `${item.title} ${item.snippet} ${item.link} ${item.sourceDomain ?? ''}`;
   const matchedSet = new Set<string>();
 
   const hasUnicode = hasMyanmarUnicode(combined);
@@ -208,24 +249,79 @@ export function evaluateMyanmarRelevance(item: RawSearchResult): {
   };
 }
 
-export function parseDomainAndBreadcrumb(rawUrl: string): {
+export function parseDomainAndBreadcrumb(
+  rawUrl: string,
+  sourceDomain?: string,
+  sourceEngine?: string,
+): {
   domain: string;
   breadcrumbUrl: string;
 } {
+  const cleanSourceDomain = sourceDomain?.replace(/^www\./i, '').trim();
   try {
     const url = new URL(rawUrl);
-    const domain = url.hostname.replace(/^www\./i, '');
+    const actualHost = url.hostname.replace(/^www\./i, '');
+    if (cleanSourceDomain && actualHost === 'news.google.com') {
+      return {
+        domain: cleanSourceDomain,
+        breadcrumbUrl: `${cleanSourceDomain} › ${sourceEngine ?? 'Google News'}`,
+      };
+    }
+    const domain = cleanSourceDomain || actualHost;
     const pathSegments = url.pathname
       .split('/')
       .filter(Boolean)
       .slice(0, 3)
-      .map((s) => decodeURIComponent(s));
+      .map((s) => {
+        try {
+          return decodeURIComponent(s);
+        } catch {
+          return s;
+        }
+      });
     const breadcrumbUrl =
       pathSegments.length > 0 ? `${domain} › ${pathSegments.join(' › ')}` : domain;
     return { domain, breadcrumbUrl };
   } catch {
-    return { domain: rawUrl, breadcrumbUrl: rawUrl };
+    return {
+      domain: cleanSourceDomain || rawUrl,
+      breadcrumbUrl: cleanSourceDomain || rawUrl,
+    };
   }
+}
+
+export function deduplicateRawResults(rawResults: RawSearchResult[]): RawSearchResult[] {
+  const seenUrls = new Set<string>();
+  const seenTitles = new Set<string>();
+  const unique: RawSearchResult[] = [];
+
+  for (const item of rawResults) {
+    if (!item?.title?.trim() || !item?.link?.trim()) continue;
+    let normalizedUrl = item.link.trim();
+    try {
+      const parsed = new URL(normalizedUrl);
+      parsed.hash = '';
+      normalizedUrl = parsed.toString().replace(/\/$/, '').toLowerCase();
+    } catch {
+      normalizedUrl = normalizedUrl.toLowerCase();
+    }
+    const normalizedTitle = item.title
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+
+    if (seenUrls.has(normalizedUrl) || (normalizedTitle && seenTitles.has(normalizedTitle))) {
+      continue;
+    }
+    seenUrls.add(normalizedUrl);
+    if (normalizedTitle) {
+      seenTitles.add(normalizedTitle);
+    }
+    unique.push(item);
+  }
+
+  return unique;
 }
 
 export function filterAndNormalizeResults(
@@ -235,14 +331,19 @@ export function filterAndNormalizeResults(
   results: SearchResult[];
   totalUnfilteredCount: number;
 } {
+  const deduped = deduplicateRawResults(rawResults);
   const normalized: SearchResult[] = [];
 
-  rawResults.forEach((raw, idx) => {
+  deduped.forEach((raw, idx) => {
     const relevance = evaluateMyanmarRelevance(raw);
     if (strictFilter && !relevance.isRelevant) {
       return;
     }
-    const { domain, breadcrumbUrl } = parseDomainAndBreadcrumb(raw.link);
+    const { domain, breadcrumbUrl } = parseDomainAndBreadcrumb(
+      raw.link,
+      raw.sourceDomain,
+      raw.sourceEngine,
+    );
     normalized.push({
       id: `res-${idx + 1}-${domain}`,
       position: normalized.length + 1,
@@ -252,6 +353,7 @@ export function filterAndNormalizeResults(
       breadcrumbUrl,
       snippet: raw.snippet.trim(),
       date: raw.date,
+      sourceEngine: raw.sourceEngine,
       myanmarRelevance: relevance.reason,
       matchedTerms: relevance.matchedTerms,
     });
@@ -259,7 +361,7 @@ export function filterAndNormalizeResults(
 
   return {
     results: normalized,
-    totalUnfilteredCount: rawResults.length,
+    totalUnfilteredCount: deduped.length,
   };
 }
 

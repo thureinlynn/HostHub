@@ -6,6 +6,67 @@ import path from "node:path";
 
 // src/server/searchHandlers.ts
 import { GoogleGenAI } from "@google/genai";
+
+// src/utils/myanmarFilter.ts
+var MYANMAR_UNICODE_RE = /[\u1000-\u109F\uAA60-\uAA7F\uA9E0-\uA9FF]/;
+function hasMyanmarUnicode(text) {
+  return MYANMAR_UNICODE_RE.test(text);
+}
+function decodeHtmlEntities(input) {
+  if (!input) return "";
+  return input.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+    const code = Number.parseInt(hex, 16);
+    return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+  }).replace(/&#(\d+);/g, (_m, dec) => {
+    const code = Number.parseInt(dec, 10);
+    return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+  }).replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'");
+}
+function buildNaturalMyanmarQuery(rawQuery, country, includeOrMyanmar = false) {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return "";
+  const lower = trimmed.toLowerCase();
+  const hasMyanmarContext = hasMyanmarUnicode(trimmed) || /\b(myanmar|burmese|burma|yangon|mandalay)\b/i.test(lower);
+  const parts = [trimmed];
+  if (!hasMyanmarContext) {
+    parts.push(includeOrMyanmar ? "(Myanmar OR Burmese)" : "Myanmar");
+  }
+  if (country !== "Global" && !lower.includes(country.toLowerCase())) {
+    parts.push(country);
+  }
+  return parts.join(" ");
+}
+function deduplicateRawResults(rawResults) {
+  const seenUrls = /* @__PURE__ */ new Set();
+  const seenTitles = /* @__PURE__ */ new Set();
+  const unique = [];
+  for (const item of rawResults) {
+    if (!item?.title?.trim() || !item?.link?.trim()) continue;
+    let normalizedUrl = item.link.trim();
+    try {
+      const parsed = new URL(normalizedUrl);
+      parsed.hash = "";
+      normalizedUrl = parsed.toString().replace(/\/$/, "").toLowerCase();
+    } catch {
+      normalizedUrl = normalizedUrl.toLowerCase();
+    }
+    const normalizedTitle = item.title.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    if (seenUrls.has(normalizedUrl) || normalizedTitle && seenTitles.has(normalizedTitle)) {
+      continue;
+    }
+    seenUrls.add(normalizedUrl);
+    if (normalizedTitle) {
+      seenTitles.add(normalizedTitle);
+    }
+    unique.push(item);
+  }
+  return unique;
+}
+
+// src/server/searchHandlers.ts
+var BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+var BOT_UA = "HostHubSearchBot/1.0 (https://hosthub.app; contact@hosthub.app)";
+var geminiGroundingCooldownUntil = 0;
 function getGeminiApiKey() {
   const apiKey = process.env.GEMINI_API_KEY?.trim() || "";
   if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
@@ -64,6 +125,463 @@ function handlePreflightOrMethod(req, res, allowedMethod) {
   }
   return true;
 }
+async function fetchWithTimeout(url, init, timeoutMs = 7e3) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function stripTags(html) {
+  return decodeHtmlEntities(html.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+}
+function formatRssDate(pubDate) {
+  if (!pubDate) return void 0;
+  const d = new Date(pubDate);
+  if (Number.isNaN(d.getTime())) return void 0;
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric"
+  });
+}
+function getGoogleNewsEdition(country) {
+  switch (country) {
+    case "United States":
+      return { hl: "en-US", gl: "US", ceid: "US:en", cc: "us" };
+    case "Thailand":
+      return { hl: "en", gl: "TH", ceid: "TH:en", cc: "th" };
+    case "Singapore":
+      return { hl: "en-SG", gl: "SG", ceid: "SG:en", cc: "sg" };
+    case "Japan":
+      return { hl: "en", gl: "JP", ceid: "JP:en", cc: "jp" };
+    case "United Kingdom":
+      return { hl: "en-GB", gl: "GB", ceid: "GB:en", cc: "gb" };
+    case "Australia":
+      return { hl: "en-AU", gl: "AU", ceid: "AU:en", cc: "au" };
+    case "South Korea":
+      return { hl: "en", gl: "KR", ceid: "KR:en", cc: "kr" };
+    default:
+      return { hl: "en-US", gl: "US", ceid: "US:en" };
+  }
+}
+function extractTagContent(xmlBlock, tag) {
+  const match = xmlBlock.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, "i"));
+  return match ? decodeHtmlEntities(match[1]).trim() : "";
+}
+function extractSearchTerms(query) {
+  const stopWords = /* @__PURE__ */ new Set([
+    "a",
+    "an",
+    "the",
+    "and",
+    "or",
+    "in",
+    "on",
+    "for",
+    "to",
+    "of",
+    "with",
+    "near",
+    "me",
+    "myanmar",
+    "burmese",
+    "burma",
+    "\u1019\u103C\u1014\u103A\u1019\u102C"
+  ]);
+  return query.split(/[\s,/"'()]+/).map((t) => t.trim()).filter((t) => t.length >= 2 && !stopWords.has(t.toLowerCase()));
+}
+async function querySerperEngine(enhancedQuery, serperKey, gl) {
+  try {
+    const payload = { q: enhancedQuery, num: 15 };
+    if (gl) payload.gl = gl;
+    const upstream = await fetchWithTimeout(
+      "https://google.serper.dev/search",
+      {
+        method: "POST",
+        headers: {
+          "X-API-KEY": serperKey,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(payload)
+      },
+      9e3
+    );
+    if (upstream.status === 401 || upstream.status === 403) {
+      return { results: [], status: "invalid_key" };
+    }
+    if (!upstream.ok) {
+      return { results: [], status: "error" };
+    }
+    const data = await upstream.json();
+    const results = Array.isArray(data.organic) ? data.organic.filter((item) => Boolean(item && item.title && item.link)).map((item, idx) => ({
+      title: String(item.title ?? ""),
+      link: String(item.link ?? ""),
+      snippet: String(item.snippet ?? ""),
+      position: typeof item.position === "number" ? item.position : idx + 1,
+      date: typeof item.date === "string" ? item.date : void 0,
+      sourceEngine: "Google"
+    })) : [];
+    return { results, status: "active" };
+  } catch {
+    return { results: [], status: "error" };
+  }
+}
+async function queryGeminiGoogleGrounding(cleanQuery, country) {
+  const ai = getGeminiClient();
+  if (!ai || Date.now() < geminiGroundingCooldownUntil) {
+    return [];
+  }
+  try {
+    const prompt = [
+      `Find live, real web pages for the Myanmar diaspora matching: "${cleanQuery}"`,
+      country !== "Global" ? `Region focus: ${country}.` : "",
+      "List relevant verified websites, clinics, legal services, housing guides, jobs, restaurants, or news with clear descriptions."
+    ].filter(Boolean).join(" ");
+    const interaction = await Promise.race([
+      ai.interactions.create({
+        model: "gemini-helium",
+        store: false,
+        generation_config: { thinking_level: "minimal" },
+        tools: [{ type: "google_search" }],
+        input: prompt
+      }),
+      new Promise(
+        (_, reject) => setTimeout(() => reject(new Error("Gemini grounding timeout")), 5500)
+      )
+    ]);
+    const rawOutputs = interaction.outputs ?? [];
+    const results = [];
+    for (const out of rawOutputs) {
+      const annotations = Array.isArray(out.annotations) ? out.annotations : [];
+      const textBody = typeof out.text === "string" ? out.text : "";
+      for (const ann of annotations) {
+        if (ann.type === "url_citation" && ann.url && ann.title) {
+          const sliceStart = Math.max(0, (ann.start_index ?? 0) - 160);
+          const sliceEnd = Math.min(textBody.length, (ann.end_index ?? 0) + 180);
+          const contextSnippet = textBody.slice(sliceStart, sliceEnd).replace(/\s+/g, " ").trim() || `${ann.title} \u2014 grounded via Google Search.`;
+          results.push({
+            title: ann.title,
+            link: ann.url,
+            snippet: contextSnippet,
+            sourceEngine: "Google Search"
+          });
+        }
+      }
+    }
+    return results;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg.includes("429") || msg.toLowerCase().includes("quota") || msg.toLowerCase().includes("rate")) {
+      geminiGroundingCooldownUntil = Date.now() + 5 * 60 * 1e3;
+    }
+    return [];
+  }
+}
+async function fetchGoogleNewsFeed(q, edition, sourceEngine, limit = 12) {
+  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=${edition.hl}&gl=${edition.gl}&ceid=${edition.ceid}`;
+  const res = await fetchWithTimeout(url, { headers: { "User-Agent": BROWSER_UA } }, 6500);
+  if (!res.ok) return [];
+  const xml = await res.text();
+  const items = Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, limit);
+  const results = [];
+  for (const m of items) {
+    const block = m[1];
+    let title = extractTagContent(block, "title");
+    const link = extractTagContent(block, "link");
+    const pubDate = extractTagContent(block, "pubDate");
+    const descHtml = extractTagContent(block, "description");
+    const sourceMatch = block.match(/<source[^>]+url="([^"]+)"[^>]*>([\s\S]*?)<\/source>/i);
+    const publisherUrl = sourceMatch?.[1]?.trim();
+    const publisherName = sourceMatch ? decodeHtmlEntities(sourceMatch[2]).trim() : "";
+    if (publisherName && title.endsWith(` - ${publisherName}`)) {
+      title = title.slice(0, -` - ${publisherName}`.length).trim();
+    }
+    let sourceDomain;
+    if (publisherUrl) {
+      try {
+        sourceDomain = new URL(publisherUrl).hostname.replace(/^www\./i, "");
+      } catch {
+      }
+    }
+    const cleanDesc = stripTags(descHtml);
+    const snippet = cleanDesc && cleanDesc !== title ? cleanDesc.slice(0, 260) : `${publisherName ? `${publisherName} \u2014 ` : ""}${title}`;
+    if (title && link) {
+      results.push({
+        title,
+        link,
+        snippet,
+        date: formatRssDate(pubDate),
+        sourceEngine,
+        sourceDomain
+      });
+    }
+  }
+  return results;
+}
+async function queryGoogleNewsEngine(baseQuery, rawQuery, country) {
+  const edition = getGoogleNewsEdition(country);
+  const focused = extractSearchTerms(baseQuery).slice(0, 4).join(" ");
+  const myanmarQuery = focused ? `(Myanmar OR Burmese) ${focused}${country !== "Global" && !focused.toLowerCase().includes(country.toLowerCase()) ? ` ${country}` : ""}` : buildNaturalMyanmarQuery(baseQuery, country, true);
+  const tasks = [
+    fetchGoogleNewsFeed(myanmarQuery, edition, "Google News", 12)
+  ];
+  const coreTerms = extractSearchTerms(baseQuery).slice(0, 2).join(" ");
+  if (coreTerms && coreTerms !== focused) {
+    const broadQuery = `(Myanmar OR Burmese) ${coreTerms}${country !== "Global" ? ` ${country}` : ""}`;
+    tasks.push(fetchGoogleNewsFeed(broadQuery, edition, "Google News", 8));
+  }
+  if (hasMyanmarUnicode(rawQuery) || hasMyanmarUnicode(baseQuery) || country === "Global") {
+    const mmTerm = hasMyanmarUnicode(rawQuery) ? rawQuery : `\u1019\u103C\u1014\u103A\u1019\u102C ${coreTerms || baseQuery}`.trim();
+    tasks.push(
+      fetchGoogleNewsFeed(mmTerm, { hl: "my", gl: "MM", ceid: "MM:my" }, "Google News MM", 8)
+    );
+  }
+  const settled = await Promise.allSettled(tasks);
+  const merged = [];
+  for (const s of settled) {
+    if (s.status === "fulfilled") {
+      merged.push(...s.value);
+    }
+  }
+  return merged;
+}
+async function queryWikipediaEngine(baseQuery, rawQuery, country) {
+  const tasks = [];
+  const mySearchText = hasMyanmarUnicode(rawQuery) ? rawQuery.trim() : `\u1019\u103C\u1014\u103A\u1019\u102C ${extractSearchTerms(baseQuery).slice(0, 3).join(" ")}`.trim();
+  tasks.push(
+    (async () => {
+      const url = `https://my.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(mySearchText)}&format=json&srlimit=5`;
+      const res = await fetchWithTimeout(url, { headers: { "User-Agent": BOT_UA } }, 5e3);
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (data.error || !Array.isArray(data.query?.search)) return [];
+      return data.query.search.filter((item) => item.title).map((item) => {
+        const title = String(item.title);
+        const snippet = stripTags(String(item.snippet ?? "")) || `${title} \u2014 Myanmar Wikipedia`;
+        return {
+          title,
+          link: `https://my.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, "_"))}`,
+          snippet,
+          date: formatRssDate(item.timestamp),
+          sourceEngine: "Wikipedia MY"
+        };
+      });
+    })()
+  );
+  const enSearchText = buildNaturalMyanmarQuery(
+    extractSearchTerms(baseQuery).slice(0, 3).join(" ") || baseQuery,
+    country,
+    false
+  );
+  tasks.push(
+    (async () => {
+      const url = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(enSearchText)}&limit=5&format=json`;
+      const res = await fetchWithTimeout(url, { headers: { "User-Agent": BOT_UA } }, 5e3);
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (!Array.isArray(data) || !Array.isArray(data[1])) return [];
+      const titles = data[1];
+      const descs = data[2] ?? [];
+      const links = data[3] ?? [];
+      return titles.map((title, idx) => ({
+        title,
+        link: links[idx] || `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, "_"))}`,
+        snippet: descs[idx] || `${title} \u2014 Wikipedia guide & reference covering Myanmar context.`,
+        sourceEngine: "Wikipedia"
+      }));
+    })()
+  );
+  const settled = await Promise.allSettled(tasks);
+  return settled.flatMap((s) => s.status === "fulfilled" ? s.value : []);
+}
+async function queryDuckDuckGoEngine(baseQuery, country) {
+  try {
+    const clean = buildNaturalMyanmarQuery(
+      extractSearchTerms(baseQuery).slice(0, 3).join(" ") || baseQuery,
+      country,
+      false
+    );
+    const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(clean)}&format=json&no_html=1&skip_disambig=1`;
+    const res = await fetchWithTimeout(url, { headers: { "User-Agent": BOT_UA } }, 5e3);
+    if (!res.ok && res.status !== 202) return [];
+    const data = await res.json();
+    const results = [];
+    if (data.AbstractURL && (data.Heading || data.AbstractText)) {
+      results.push({
+        title: data.Heading || clean,
+        link: data.AbstractURL,
+        snippet: data.AbstractText || data.Heading || "",
+        sourceEngine: "DuckDuckGo"
+      });
+    }
+    const topics = Array.isArray(data.RelatedTopics) ? data.RelatedTopics : [];
+    for (const topic of topics) {
+      if (topic.FirstURL && topic.Text) {
+        results.push({
+          title: topic.Text.split(" - ")[0].slice(0, 110),
+          link: topic.FirstURL,
+          snippet: topic.Text,
+          sourceEngine: "DuckDuckGo"
+        });
+      }
+      if (Array.isArray(topic.Topics)) {
+        for (const sub of topic.Topics.slice(0, 3)) {
+          if (sub.FirstURL && sub.Text) {
+            results.push({
+              title: sub.Text.split(" - ")[0].slice(0, 110),
+              link: sub.FirstURL,
+              snippet: sub.Text,
+              sourceEngine: "DuckDuckGo"
+            });
+          }
+        }
+      }
+      if (results.length >= 6) break;
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+async function queryOpenStreetMapEngine(baseQuery, country) {
+  try {
+    const edition = getGoogleNewsEdition(country);
+    const lower = baseQuery.toLowerCase();
+    let placeTerm = "";
+    if (/\b(food|restaurant|mohinga|tea|grocery|groceries|market|laphet)\b|အစားအသောက်|စားသောက်/.test(lower)) {
+      placeTerm = "Burmese restaurant";
+    } else if (/\b(doctor|clinic|hospital|medical|health|dentist)\b|ဆေးခန်း|ဆရာဝန်/.test(lower)) {
+      placeTerm = "Myanmar clinic";
+    } else if (/\b(temple|monastery|pagoda|church)\b|ဘုန်းကြီးကျောင်း/.test(lower)) {
+      placeTerm = "Burmese monastery";
+    } else if (/\b(lawyer|legal|attorney|embassy|consulate)\b|ရှေ့နေ/.test(lower)) {
+      placeTerm = "Myanmar embassy";
+    } else {
+      placeTerm = `Burmese ${extractSearchTerms(baseQuery).slice(0, 2).join(" ")}`.trim();
+    }
+    const ccParam = edition.cc ? `&countrycodes=${edition.cc}` : "";
+    const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(placeTerm)}&format=jsonv2&limit=5&addressdetails=1${ccParam}`;
+    const res = await fetchWithTimeout(url, { headers: { "User-Agent": BOT_UA } }, 5e3);
+    if (!res.ok) return [];
+    const places = await res.json();
+    if (!Array.isArray(places)) return [];
+    return places.filter((p) => p.display_name && p.osm_type && p.osm_id).map((p) => {
+      const title = p.name?.trim() || p.display_name.split(",")[0].trim();
+      return {
+        title: `${title} (${p.type ?? p.category ?? "Place"})`,
+        link: `https://www.openstreetmap.org/${p.osm_type}/${p.osm_id}`,
+        snippet: `Myanmar / Burmese place listing on OpenStreetMap: ${p.display_name}`,
+        sourceEngine: "OpenStreetMap"
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+async function queryMyanmarBurmeseFeeds(rawQuery, baseQuery) {
+  const tokens = Array.from(
+    /* @__PURE__ */ new Set([...extractSearchTerms(rawQuery), ...extractSearchTerms(baseQuery)])
+  ).slice(0, 6);
+  const tasks = [];
+  const voaQuery = hasMyanmarUnicode(rawQuery) ? rawQuery.trim() : `\u1019\u103C\u1014\u103A\u1019\u102C ${tokens.slice(0, 2).join(" ")}`.trim();
+  tasks.push(
+    (async () => {
+      const url = `https://burmese.voanews.com/s?k=${encodeURIComponent(voaQuery)}`;
+      const res = await fetchWithTimeout(url, { headers: { "User-Agent": BROWSER_UA } }, 5500);
+      if (!res.ok) return [];
+      const html = await res.text();
+      const matches = Array.from(
+        html.matchAll(/<a[^>]+href="(\/a\/[^"]+)"[^>]*title="([^"]+)"/g)
+      );
+      const seen = /* @__PURE__ */ new Set();
+      const out = [];
+      for (const m of matches) {
+        const path2 = m[1];
+        const title = decodeHtmlEntities(m[2]).trim();
+        if (!title || seen.has(path2)) continue;
+        seen.add(path2);
+        out.push({
+          title,
+          link: `https://burmese.voanews.com${path2}`,
+          snippet: `VOA Burmese live coverage: ${title}`,
+          sourceEngine: "VOA Burmese"
+        });
+        if (out.length >= 6) break;
+      }
+      return out;
+    })()
+  );
+  for (const [feedName, feedUrl] of [
+    ["RFA Burmese", "https://www.rfa.org/burmese/rss2.xml"],
+    ["DVB Burmese", "https://burmese.dvb.no/feed"]
+  ]) {
+    tasks.push(
+      (async () => {
+        const res = await fetchWithTimeout(feedUrl, { headers: { "User-Agent": BROWSER_UA } }, 5500);
+        if (!res.ok) return [];
+        const xml = await res.text();
+        const items = Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g)).slice(0, 25);
+        const out = [];
+        for (const item of items) {
+          const title = extractTagContent(item[1], "title");
+          const link = extractTagContent(item[1], "link");
+          const desc = stripTags(extractTagContent(item[1], "description"));
+          const pubDate = extractTagContent(item[1], "pubDate");
+          if (!title || !link) continue;
+          const haystack = `${title} ${desc}`.toLowerCase();
+          const hasMatch = tokens.length === 0 || tokens.some((tok) => haystack.includes(tok.toLowerCase()));
+          if (hasMatch) {
+            out.push({
+              title,
+              link,
+              snippet: desc.slice(0, 240) || `${feedName} report: ${title}`,
+              date: formatRssDate(pubDate),
+              sourceEngine: feedName
+            });
+          }
+          if (out.length >= 4) break;
+        }
+        return out;
+      })()
+    );
+  }
+  const settled = await Promise.allSettled(tasks);
+  return settled.flatMap((s) => s.status === "fulfilled" ? s.value : []);
+}
+function rankResults(items, queryTerms, country) {
+  const engineWeight = {
+    Google: 40,
+    "Google Search": 36,
+    "Google News": 24,
+    "Google News MM": 22,
+    OpenStreetMap: 20,
+    Wikipedia: 16,
+    "Wikipedia MY": 18,
+    DuckDuckGo: 14,
+    "VOA Burmese": 14,
+    "DVB Burmese": 12,
+    "RFA Burmese": 12
+  };
+  const countryLower = country !== "Global" ? country.toLowerCase() : "";
+  return items.map((item, idx) => {
+    const hay = `${item.title} ${item.snippet} ${item.sourceDomain ?? ""}`.toLowerCase();
+    let score = engineWeight[item.sourceEngine ?? ""] ?? 10;
+    if (hasMyanmarUnicode(hay)) score += 12;
+    if (/\b(myanmar|burmese|burma|yangon|mandalay)\b/.test(hay)) score += 10;
+    for (const term of queryTerms) {
+      if (hay.includes(term.toLowerCase())) {
+        score += 14;
+      }
+    }
+    if (countryLower && hay.includes(countryLower)) {
+      score += 10;
+    }
+    return { item, score: score - idx * 0.01 };
+  }).sort((a, b) => b.score - a.score).map((entry) => entry.item);
+}
 function handleHealth(req, res) {
   if (!handlePreflightOrMethod(req, res, "GET")) return;
   res.json({
@@ -72,62 +590,73 @@ function handleHealth(req, res) {
     serverSerperConfigured: Boolean(getSerperApiKey())
   });
 }
-async function handleSerperSearch(req, res) {
+async function handleLiveSearch(req, res) {
   if (!handlePreflightOrMethod(req, res, "POST")) return;
   try {
     const body = readJsonBody(req.body);
-    const query = typeof body.query === "string" ? body.query.trim() : "";
+    const enhancedQuery = typeof body.query === "string" ? body.query.trim() : "";
+    const rawQuery = typeof body.rawQuery === "string" && body.rawQuery.trim() ? body.rawQuery.trim() : enhancedQuery;
+    const rewrittenQuery = typeof body.rewrittenQuery === "string" && body.rewrittenQuery.trim() ? body.rewrittenQuery.trim() : void 0;
+    const country = typeof body.country === "string" && body.country.trim() ? body.country.trim() : "Global";
     const gl = typeof body.gl === "string" && body.gl.trim() ? body.gl.trim().toLowerCase() : void 0;
+    const clientKeyProvided = typeof body.clientSerperKey === "string" && body.clientSerperKey.trim().length > 0;
     const serperKey = getSerperApiKey(body.clientSerperKey);
-    if (!query) {
+    if (!enhancedQuery && !rawQuery) {
       res.status(400).json({ error: "Search query cannot be empty." });
       return;
     }
-    if (!serperKey) {
-      res.status(400).json({
-        code: "MISSING_SERPER_KEY",
-        error: "Serper.dev API key is not configured. Add your key in Settings or switch to Demo Mode."
-      });
-      return;
+    const baseQuery = (rewrittenQuery || rawQuery).trim();
+    const queryTerms = Array.from(
+      /* @__PURE__ */ new Set([...extractSearchTerms(rawQuery), ...extractSearchTerms(baseQuery)])
+    );
+    const serperPromise = serperKey ? querySerperEngine(enhancedQuery || baseQuery, serperKey, gl) : Promise.resolve({ results: [], status: "not_configured" });
+    const [
+      serperRes,
+      groundingRes,
+      googleNewsRes,
+      wikiRes,
+      ddgRes,
+      osmRes,
+      mmFeedsRes
+    ] = await Promise.all([
+      serperPromise,
+      queryGeminiGoogleGrounding(baseQuery, country),
+      queryGoogleNewsEngine(baseQuery, rawQuery, country),
+      queryWikipediaEngine(baseQuery, rawQuery, country),
+      queryDuckDuckGoEngine(baseQuery, country),
+      queryOpenStreetMapEngine(baseQuery, country),
+      queryMyanmarBurmeseFeeds(rawQuery, baseQuery)
+    ]);
+    const combined = [
+      ...serperRes.results,
+      ...groundingRes,
+      ...googleNewsRes,
+      ...osmRes,
+      ...wikiRes,
+      ...ddgRes,
+      ...mmFeedsRes
+    ];
+    const deduped = deduplicateRawResults(combined);
+    const ranked = rankResults(deduped, queryTerms, country).slice(0, 25);
+    const enginesUsed = Array.from(
+      new Set(
+        ranked.map((r) => r.sourceEngine).filter((name) => Boolean(name))
+      )
+    );
+    let engineWarning;
+    if (serperRes.status === "invalid_key") {
+      engineWarning = clientKeyProvided ? "Your Serper.dev API key was rejected (Invalid Key). Showing live results from other search engines instead." : "Server Serper.dev API key was rejected. Showing live results from other search engines instead.";
+    } else if (serperRes.status === "error") {
+      engineWarning = "Google (Serper.dev) was temporarily unreachable. Showing live results from other search engines instead.";
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12e3);
-    const payload = {
-      q: query,
-      num: 15
-    };
-    if (gl) {
-      payload.gl = gl;
-    }
-    const upstream = await fetch("https://google.serper.dev/search", {
-      method: "POST",
-      headers: {
-        "X-API-KEY": serperKey,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal
+    res.json({
+      results: ranked,
+      enginesUsed,
+      engineWarning,
+      serperStatus: serperRes.status
     });
-    clearTimeout(timer);
-    if (!upstream.ok) {
-      const errText = await upstream.text().catch(() => "");
-      const statusCode = upstream.status === 401 || upstream.status === 403 ? 401 : 502;
-      res.status(statusCode).json({
-        error: statusCode === 401 ? "Invalid Serper.dev API key. Please check your key in Settings." : `Serper.dev returned status ${upstream.status}${errText ? `: ${errText.slice(0, 180)}` : "."}`
-      });
-      return;
-    }
-    const data = await upstream.json();
-    const results = Array.isArray(data.organic) ? data.organic.filter((item) => Boolean(item && item.title && item.link)).map((item, idx) => ({
-      title: String(item.title ?? ""),
-      link: String(item.link ?? ""),
-      snippet: String(item.snippet ?? ""),
-      position: typeof item.position === "number" ? item.position : idx + 1,
-      date: typeof item.date === "string" ? item.date : void 0
-    })) : [];
-    res.json({ results });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Unable to complete Serper search.";
+    const message = err instanceof Error ? err.message : "Unable to complete live web search.";
     res.status(502).json({ error: message });
   }
 }
@@ -297,7 +826,7 @@ async function startServer() {
     handleHealth(req, res);
   });
   app.post("/api/search", async (req, res) => {
-    await handleSerperSearch(req, res);
+    await handleLiveSearch(req, res);
   });
   app.post("/api/ai/rewrite-query", async (req, res) => {
     await handleRewriteQuery(req, res);

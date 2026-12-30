@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   handleHealth,
+  handleLiveSearch,
   handleRewriteQuery,
-  handleSerperSearch,
   handleSummarizeResults,
 } from './src/server/searchHandlers';
 
@@ -21,7 +21,7 @@ async function startServer() {
   });
 
   app.post('/api/search', async (req, res) => {
-    await handleSerperSearch(req, res);
+    await handleLiveSearch(req, res);
   });
 
   app.post('/api/ai/rewrite-query', async (req, res) => {

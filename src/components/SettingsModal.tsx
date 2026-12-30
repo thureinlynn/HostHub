@@ -1,6 +1,6 @@
 import { Eye, EyeOff, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import type { AppSettings, SearchProviderMode, SummaryLanguage } from '../types/search';
+import type { AppSettings, SummaryLanguage } from '../types/search';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -20,14 +20,12 @@ export function SettingsModal({
   onClearHistory,
 }: SettingsModalProps) {
   const [serperApiKey, setSerperApiKey] = useState(settings.serperApiKey);
-  const [providerMode, setProviderMode] = useState<SearchProviderMode>(settings.providerMode);
   const [summaryLanguage, setSummaryLanguage] = useState<SummaryLanguage>(settings.summaryLanguage);
   const [showKey, setShowKey] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setSerperApiKey(settings.serperApiKey);
-      setProviderMode(settings.providerMode);
       setSummaryLanguage(settings.summaryLanguage);
       setShowKey(false);
     }
@@ -48,7 +46,6 @@ export function SettingsModal({
     e.preventDefault();
     onSave({
       serperApiKey: serperApiKey.trim(),
-      providerMode,
       summaryLanguage,
     });
     onClose();
@@ -81,63 +78,44 @@ export function SettingsModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
-          {/* Provider Mode */}
-          <div>
-            <label className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-2">
-              Search Provider Mode
-            </label>
-            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90">
-              <button
-                type="button"
-                data-testid="mode-demo-btn"
-                onClick={() => setProviderMode('demo')}
-                className={`py-2 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                  providerMode === 'demo'
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Demo Mode
-              </button>
-              <button
-                type="button"
-                data-testid="mode-live-btn"
-                onClick={() => setProviderMode('live')}
-                className={`py-2 px-3 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                  providerMode === 'live'
-                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Live Search (Serper)
-              </button>
-            </div>
-            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-              Demo Mode uses curated diaspora sample data. Live Mode queries Google Search via Serper.dev.
+          {/* Live Search Engines Info */}
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 p-3.5">
+            <p className="text-xs font-semibold text-teal-700 dark:text-teal-400 mb-1">
+              Live Multi-Engine Search Active
+            </p>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              HostHub queries live web sources (Google News, OpenStreetMap, Wikipedia EN/MY,
+              DuckDuckGo, VOA/DVB/RFA Burmese) and keeps only Myanmar-relevant links.
             </p>
           </div>
 
-          {/* Serper API Key */}
+          {/* Optional Serper API Key */}
           <div>
-            <label
-              htmlFor="serper-api-key-input"
-              className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5"
-            >
-              Serper.dev API Key
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="serper-api-key-input"
+                className="block text-sm font-medium text-slate-800 dark:text-slate-200"
+              >
+                Serper.dev API Key <span className="text-xs font-normal text-slate-400">(Optional)</span>
+              </label>
+              {serperApiKey.trim().length > 0 && (
+                <button
+                  type="button"
+                  data-testid="clear-serper-key-btn"
+                  onClick={() => setSerperApiKey('')}
+                  className="text-xs font-medium text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 cursor-pointer"
+                >
+                  Clear key
+                </button>
+              )}
+            </div>
             <div className="relative flex items-center">
               <input
                 id="serper-api-key-input"
                 type={showKey ? 'text' : 'password'}
                 value={serperApiKey}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setSerperApiKey(val);
-                  if (val.trim() && providerMode === 'demo') {
-                    setProviderMode('live');
-                  }
-                }}
-                placeholder="Enter your Serper API key (stored locally)"
+                onChange={(e) => setSerperApiKey(e.target.value)}
+                placeholder="Optional: add key for extra Google Web links"
                 className="w-full rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 pr-10 text-sm font-mono-code text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-teal-600"
               />
               <button
@@ -149,6 +127,9 @@ export function SettingsModal({
                 {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
+            <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+              Leave blank to search free live web sources, or enter a valid Serper.dev key to add full Google Search organic results.
+            </p>
           </div>
 
           {/* AI Summary Language */}

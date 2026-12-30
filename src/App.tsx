@@ -25,7 +25,6 @@ const THEME_STORAGE_KEY = 'hosthub_theme';
 
 const DEFAULT_SETTINGS: AppSettings = {
   serperApiKey: '',
-  providerMode: 'demo',
   summaryLanguage: 'en',
 };
 
@@ -36,7 +35,6 @@ function loadInitialSettings(): AppSettings {
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     return {
       serperApiKey: typeof parsed.serperApiKey === 'string' ? parsed.serperApiKey : '',
-      providerMode: parsed.providerMode === 'live' ? 'live' : 'demo',
       summaryLanguage: parsed.summaryLanguage === 'mm' ? 'mm' : 'en',
     };
   } catch {
@@ -280,7 +278,6 @@ export function App() {
               : undefined,
           country: effectiveCountry,
           category: effectiveCategory,
-          providerMode: effectiveSettings.providerMode,
           serperApiKey: effectiveSettings.serperApiKey,
           strictMyanmarFilter: effectiveStrict,
         });
@@ -381,10 +378,9 @@ export function App() {
     }
   };
 
-  const providerLabel =
-    (searchResponse?.provider ?? settings.providerMode) === 'live'
-      ? 'Live Search (Serper)'
-      : 'Demo Mode';
+  const providerLabel = searchResponse?.enginesUsed?.includes('Google')
+    ? 'Live Search · Google + Web'
+    : 'Live Search · Multi-Engine';
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFB] dark:bg-[#0B0F14] text-slate-900 dark:text-slate-100">
@@ -621,7 +617,7 @@ export function App() {
                 className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-[#121820] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{providerLabel === 'Demo Mode' ? 'Demo' : 'Live'}</span>
+                <span>Live</span>
               </button>
             </div>
           </div>
@@ -646,6 +642,12 @@ export function App() {
                   )}
                 <span aria-hidden="true">·</span>
                 <span>{searchResponse.country}</span>
+                {searchResponse.enginesUsed.length > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{searchResponse.enginesUsed.join(', ')}</span>
+                  </>
+                )}
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums">{searchResponse.latencyMs} ms</span>
                 <span aria-hidden="true">·</span>
@@ -654,15 +656,18 @@ export function App() {
                 </span>
               </div>
 
-              {searchResponse.fallbackNotice && (
-                <p className="text-xs text-amber-700 dark:text-amber-300">
-                  {searchResponse.fallbackNotice}{' '}
+              {searchResponse.engineWarning && (
+                <p
+                  data-testid="engine-warning-notice"
+                  className="text-xs text-amber-700 dark:text-amber-300"
+                >
+                  {searchResponse.engineWarning}{' '}
                   <button
                     type="button"
                     onClick={() => setIsSettingsOpen(true)}
                     className="underline font-medium cursor-pointer"
                   >
-                    Open Settings
+                    Manage key in Settings
                   </button>
                 </p>
               )}
@@ -794,7 +799,7 @@ export function App() {
             onClick={() => setIsSettingsOpen(true)}
             className="hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
           >
-            Provider: {providerLabel}
+            {providerLabel}
           </button>
         </div>
       </footer>
